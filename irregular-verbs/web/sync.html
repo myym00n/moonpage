@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Синхронизация · Moonpage</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="sync.css">
+  <script defer src="theme.js"></script>
+  <script defer src="bank.js"></script>
+  <script defer src="engine.js"></script>
+  <script defer src="learning-sync.js"></script>
+  <script defer src="sync.js"></script>
+</head>
+<body>
+  <main class="sync stack">
+    <header class="sync-head"><button class="button compact" id="home">← Moonpage</button><select data-theme-picker aria-label="Тема"></select></header>
+    <h1>Синхронизация</h1>
+    <p>Объедините прогресс по неправильным глаголам и карточкам Kindle. Подключите телефон и компьютер к одной сети Wi‑Fi.</p>
+    <section class="panel stack" id="desktop" hidden>
+      <button class="button fill" id="create">Показать QR</button>
+      <p>На телефоне откройте «Синхронизация» и отсканируйте код. Код действует 10 минут.</p>
+      <div id="codes"></div>
+    </section>
+    <section class="panel stack" id="phone" hidden>
+      <button class="button fill" id="scan">Сканировать QR с ПК</button>
+    </section>
+    <p id="status" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

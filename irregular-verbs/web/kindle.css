@@ -1,0 +1,61 @@
+.kindle-shell { width: min(100%, 560px); margin: 0 auto; padding: 14px 15px max(24px, env(safe-area-inset-bottom)); }
+.kindle-head { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
+.kindle-head h1 { font-size: clamp(1.45rem, 6vw, 2rem); }
+.kindle-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; background: #e9eee5; border-radius: 12px; padding: 4px; margin-bottom: 13px; }
+.kindle-tabs button { color: var(--pine); background: transparent; border: 0; border-radius: 9px; font-size: .88rem; font-weight: 690; min-height: 42px; padding: 5px; }
+.kindle-tabs button[aria-current="page"] { color: var(--pine-dark); background: white; box-shadow: 0 1px 3px #102f2916; }
+#notice { margin-bottom: 12px; padding: 9px 12px; border-radius: 9px; background: var(--wash); color: var(--pine); font-size: .88rem; }
+.kindle-overview { background: var(--pine); border-radius: 17px; color: white; padding: 14px; display: grid; gap: 12px; min-width: 0; }
+.kindle-overview-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 9px; }
+.kindle-overview-head .button { min-height: 43px; background: var(--lime); border-color: var(--lime); color: var(--pine-dark); font-size: .86rem; padding-inline: 9px; }
+.kindle-overview-head p { font-size: .81rem; color: #e1ece4; margin-top: 3px; }
+.kindle-overview progress { height: 6px; width: 100%; background: #496962; }
+.kindle-overview progress::-webkit-progress-value { background: var(--lime); }
+.kindle-overview progress::-moz-progress-bar { background: var(--lime); }
+.deck-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 60px), 1fr)); gap: 6px; }
+.deck-stats button { min-width: 0; min-height: 50px; border: 1px solid #6b897e; border-radius: 9px; background: #ffffff10; color: white; display: grid; justify-items: start; padding: 5px 6px; }
+.deck-stats button[aria-pressed="true"] { border-color: var(--lime); }
+.deck-stats strong { font-size: 1.14rem; }
+.deck-stats span { font-size: clamp(.63rem, 2.8vw, .77rem); word-break: normal; overflow-wrap: anywhere; }
+#importPanel summary, .card-options summary, .card-context summary, .dictionary-credits summary { font-weight: 700; cursor: pointer; }
+#importPanel p, .dictionary-credits p { margin: 8px 0; color: var(--muted); font-size: .86rem; }
+.kindle-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.kindle-tools span, .kindle-muted, .dictionary-heading p { color: var(--muted); font-size: .86rem; }
+.kindle-word { column-gap: 8px; }
+.kindle-word small { margin-top: 2px; }
+.dictionary-heading p { margin-top: 3px; }
+.dictionary-credits pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; font-size: .74rem; }
+#sessionProgress { width: 100%; height: 6px; margin-top: -6px; }
+.kindle-card { display: grid; align-content: center; gap: 12px; min-height: 235px; padding: 18px; border: 1px solid #cfddd1; border-radius: 19px; background: var(--white); }
+.kindle-card h2 { font-size: clamp(1.9rem, 8vw, 2.8rem); line-height: 1.04; color: var(--pine-dark); letter-spacing: -.05em; overflow-wrap: anywhere; }
+.kindle-card #cardSource:empty, .card-audio span:empty { display: none; }
+.card-audio { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 1rem; color: var(--muted); }
+.card-context { border-radius: 10px; padding: 8px 10px; background: var(--wash); color: var(--pine); overflow-wrap: anywhere; }
+.card-context blockquote { margin: 5px 0 0; }
+.kindle-definition { border-radius: 12px; padding: 11px 12px; background: #eef4ea; overflow-wrap: anywhere; }
+.kindle-definition p { margin: 4px 0 0; white-space: pre-wrap; }
+.kindle-senses { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.kindle-senses li + li { border-top: 1px solid #d9e3d8; padding-top: 7px; }
+.kindle-senses small { display: block; font-size: .8rem; }
+.kindle-definition details { margin-top: 8px; }
+.kindle-definition summary { cursor: pointer; font-size: .85rem; font-weight: 650; }
+.card-options { border-top: 1px solid var(--line); padding-top: 7px; font-size: .84rem; }
+.card-options form { margin-top: 7px; }
+#markKnown, #readCredits { margin-top: 8px; }
+textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: 1rem; color: var(--ink); resize: vertical; }
+.kindle-ratings { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.kindle-ratings button { display: grid; padding: 5px 3px; gap: 1px; min-height: 56px; font-size: clamp(.69rem, 3.25vw, .91rem); border-radius: 9px; line-height: 1.15; }
+.kindle-ratings small { color: inherit; font-size: .78rem; opacity: .8; }
+.kindle-ratings [data-grade="again"] { color: #862f30; background: #fff0ec; border-color: #efc8be; }
+.kindle-ratings [data-grade="hard"] { color: #674718; background: #fcf1da; border-color: #e7d6aa; }
+.kindle-ratings [data-grade="good"] { color: white; background: #215843; border-color: #215843; }
+.kindle-ratings [data-grade="easy"] { color: #20504e; background: #e9f4f2; border-color: #bedbd4; }
+#sessionDone { color: var(--pine-dark); }
+:root:is([data-theme="dark"],[data-theme="moon"]) :is(.kindle-tabs,.kindle-definition) { background:var(--wash); }
+:root:is([data-theme="dark"],[data-theme="moon"]) .kindle-tabs button { color:var(--ink); }
+:root:is([data-theme="dark"],[data-theme="moon"]) .kindle-tabs button[aria-current="page"] { background:var(--white); }
+:root:is([data-theme="dark"],[data-theme="moon"]) .kindle-overview-head .button { color:#172508; }
+.kindle-head .theme-control { margin-left:auto; }
+#flashcard[data-mode="cloze"] h2, #flashcard[data-mode="reverse"] h2 { font-size:clamp(1.25rem,5vw,1.8rem); line-height:1.28; }
+#quizFeedback { padding:9px 11px; border-radius:9px; background:var(--wash); }
+#quizFeedback.correction { color:var(--red); }

@@ -1,0 +1,24 @@
+Offline English–Russian dictionary
+
+Source: English Wiktionary contributors, English–Russian extraction by
+Matthias Buchmeier, version 20150102.
+https://en.wiktionary.org/wiki/User:Matthias_Buchmeier
+https://github.com/open-dsl-dict/wiktionary-dict/blob/master/src/en-ru-enwiktionary.txt
+
+Distributed under CC BY-SA 3.0 Unported. See LICENSE.txt in the Android
+lexicon assets, or WIKTIONARY-LICENSE.txt beside the source data.
+https://creativecommons.org/licenses/by-sa/3.0/
+
+Moonpage extracts English headwords, parts of speech, IPA, English glosses and
+Russian translations, filters entries without a usable translation, removes
+transliteration and grammatical markers from Russian text, and groups senses
+into UTF-8 JSON files for offline lookup. The resulting lexicon is distributed
+under the same license. The program and its own exercise bank are separate.
+
+Spaced repetition: ts-fsrs 5.4.2 (MIT).
+https://github.com/open-spaced-repetition/ts-fsrs/releases/tag/v5.4.2
+See FSRS-LICENSE.txt.
+
+QR decoding: ZXing Core 3.5.4 (Apache License 2.0).
+https://github.com/zxing/zxing/releases/tag/zxing-3.5.4
+See ZXING-LICENSE.txt.

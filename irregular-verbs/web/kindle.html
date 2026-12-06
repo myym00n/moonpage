@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f7f1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Слова Kindle</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="kindle.css">
+  <script defer src="theme.js"></script>
+  <script defer src="bank.js"></script>
+  <script defer src="fsrs.js"></script>
+  <script defer src="kindle-study.js"></script>
+  <script defer src="kindle-dictionary.js"></script>
+  <script defer src="kindle-quiz.js"></script>
+  <script defer src="kindle.js"></script>
+</head>
+<body>
+  <main class="kindle-shell">
+    <header class="kindle-head">
+      <button class="button compact" id="modules">← Модули</button><h1>Слова Kindle</h1>
+      <label class="theme-control"><select data-theme-picker aria-label="Тема интерфейса"></select></label>
+    </header>
+    <p id="notice" role="status" hidden></p>
+    <nav id="kindleNav" class="kindle-tabs" aria-label="Разделы слов Kindle">
+      <button id="libraryTab" aria-current="page">Карточки</button>
+      <button id="dictionaryTab">Офлайн-словарь</button>
+    </nav>
+    <section id="library" class="stack">
+      <section id="overview" class="kindle-overview">
+        <div class="kindle-overview-head">
+          <div><h2>Повторение</h2><p id="todayStats"></p></div>
+          <button class="button" id="review" disabled>Начать занятие</button>
+        </div>
+        <progress id="learnedProgress" max="1" value="0" aria-label="Изученные слова"></progress>
+        <div id="deckStats" class="deck-stats">
+          <button type="button" data-filter="new"><strong id="newCount">0</strong><span>Новые</span></button>
+          <button type="button" data-filter="learning"><strong id="learningCount">0</strong><span>В работе</span></button>
+          <button type="button" data-filter="learned"><strong id="learnedCount">0</strong><span>Изученные</span></button>
+          <button type="button" data-filter="mistakes"><strong id="mistakesCount">0</strong><span>Ошибки</span></button>
+        </div>
+      </section>
+      <label class="field">Формат занятия
+        <select id="quizMode">
+          <option value="flip">Карточки · вспомнить и открыть</option>
+          <option value="input">Написать перевод · EN → RU</option>
+          <option value="reverse">Вспомнить слово · RU → EN</option>
+          <option value="cloze">Вставить пропуск во фразе из книги</option>
+        </select>
+      </label>
+      <button class="button" id="desktopImport" hidden>Взять слова из базы Kindle</button>
+      <button class="button" id="scanQr" hidden>Сканировать QR с ПК</button>
+      <button class="button" id="kindleUsb" hidden>Прочитать Kindle по USB</button>
+      <button class="button" id="kindleDatabase" hidden>Открыть vocab.db</button>
+      <details class="panel" id="importPanel" hidden>
+        <summary>Вставить ссылку с ПК</summary>
+        <p>Откройте QR-код в «Словах Kindle» на ПК или вставьте сюда ссылку.</p>
+        <form id="importForm" class="stack">
+          <label class="field">Ссылка с ПК<input id="importLink" type="url" autocomplete="off" required></label>
+          <button class="button fill" id="importButton" type="submit">Получить слова</button>
+        </form>
+      </details>
+      <section id="emptyLibrary" class="panel empty" hidden>
+        <p>Добавьте слова со своего Kindle или из встроенного словаря.</p>
+        <button class="button compact" id="browseWords">Открыть словарь</button>
+      </section>
+      <section id="collection" class="stack" hidden>
+        <div class="kindle-tools">
+          <h2 id="collectionTitle">Все карточки</h2>
+          <button class="button compact" id="resetFilter" hidden>Все</button>
+        </div>
+        <label class="search"><input id="findWord" type="search" placeholder="Поиск в карточках" aria-label="Поиск в карточках"></label>
+        <label class="field">Источник<select id="findBook"></select></label>
+        <div class="kindle-tools"><span id="counts"></span><button class="button compact" id="practiceErrors" hidden>Отработать ошибки</button>
+          <button class="button compact" id="practiceNew" hidden>Учить новые</button></div>
+        <div class="word-list" id="kindleWords"></div>
+        <button class="button compact" id="moreWords" hidden>Показать ещё</button>
+      </section>
+    </section>
+    <section id="dictionaryView" class="stack" hidden>
+      <div class="dictionary-heading"><h2>Англо-русский словарь</h2><p id="dictionaryCount"></p></div>
+      <label class="search"><input id="dictionarySearch" type="search" placeholder="Слово или выражение по-английски" aria-label="Поиск в офлайн-словаре"></label>
+      <button class="button compact" id="loadDictionary">Загрузить свой словарь</button>
+      <input type="file" id="dictionaryFile" accept=".csv,.tsv,.txt,text/plain,text/csv,text/tab-separated-values" hidden>
+      <small>TSV или CSV в UTF-8. Первые две колонки — английское слово и русский перевод.</small>
+      <label class="field">Подборка<select id="topic">
+        <option value="">Выбрать тему</option>
+      </select></label>
+      <button class="button compact" id="addTopic" hidden>Добавить подборку в карточки</button>
+      <p class="kindle-muted" id="dictionaryStatus" role="status"></p>
+      <div id="dictionaryWords" class="word-list"></div>
+      <details class="panel dictionary-credits"><summary>Источники словаря и лицензии</summary>
+        <p>Английский Викисловарь, англо-русская выборка Маттиаса Бухмайера. CC BY-SA 3.0.</p>
+        <p>Интервалы повторения рассчитывает ts-fsrs 5.4.2 (MIT).</p>
+        <button id="readCredits" class="button compact">Сведения о данных и лицензии</button>
+        <pre id="creditsText" hidden></pre>
+      </details>
+    </section>
+    <section id="card" class="stack" hidden>
+      <div class="kindle-tools">
+        <button class="button compact" id="backToWords">← К списку</button>
+        <span id="position"></span>
+      </div>
+      <progress id="sessionProgress" max="1" value="0" aria-label="Прогресс занятия" hidden></progress>
+      <section id="flashcard" class="kindle-card" aria-label="Флешкарточка">
+        <p id="cardSource" class="kindle-muted"></p>
+        <h2 id="headword" lang="en"></h2>
+        <div class="card-audio"><span id="pronunciation" lang="en"></span><button class="button compact" id="speak">Произнести</button></div>
+        <details id="context" class="card-context" hidden><summary>Фраза из книги</summary><blockquote id="quote" lang="en"></blockquote></details>
+        <form id="quizForm" class="stack" hidden>
+          <label class="field" id="quizLabel"><span>Ваш ответ</span><input id="quizAnswer" maxlength="160" autocomplete="off" spellcheck="false" required></label>
+          <button class="button fill" type="submit">Проверить ответ</button>
+        </form>
+        <button class="button fill wide" id="reveal">Показать ответ</button>
+        <section id="answer" class="stack" hidden>
+          <p id="quizFeedback" role="status" hidden></p>
+          <div id="definition" class="kindle-definition"></div>
+          <button class="button compact" id="onlineDictionary">Открыть в Cambridge Dictionary</button>
+          <button class="button fill" id="addWord" hidden>Добавить в карточки</button>
+          <details id="cardOptions" class="card-options" hidden><summary>Свой перевод и статус</summary>
+            <form id="noteForm" class="stack">
+              <label class="field">Свой перевод или пояснение<textarea id="personalNote" rows="2" maxlength="800"></textarea></label>
+              <button type="submit" class="button compact">Сохранить перевод</button>
+            </form>
+            <button type="button" class="button compact" id="markKnown">Отметить изученной</button>
+          </details>
+        </section>
+      </section>
+      <div class="kindle-ratings" id="ratings" aria-label="Оценка ответа" hidden>
+        <button class="button" data-grade="again"><span>Не помню</span><small></small></button>
+        <button class="button" data-grade="hard"><span>Трудно</span><small></small></button>
+        <button class="button" data-grade="good"><span>Помню</span><small></small></button>
+        <button class="button" data-grade="easy"><span>Легко</span><small></small></button>
+      </div>
+    </section>
+    <section id="sessionDone" class="panel stack" hidden>
+      <h2>Занятие завершено</h2><p id="sessionTotal"></p>
+      <button class="button fill" id="retryMistakes" hidden>Ещё раз разобрать ошибки</button>
+      <button class="button compact" id="finishReview">К карточкам</button>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,23 @@
+.venv/
+.android-sdk/
+.build/
+__pycache__/
+*.pyc
+dist/
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+.env
+.env.*
+workspace.json
+pairing.json
+kindle.json
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.pdf
+My Clippings.txt
+Moonpage-Kindle.*

@@ -1,0 +1,6 @@
+aiohttp>=3.12,<4
+PyMuPDF>=1.26,<2
+qrcode[png]>=8,<9
+zeroconf>=0.154,<1
+cryptography>=44,<50
+pystray>=0.19,<0.20; sys_platform == "win32"

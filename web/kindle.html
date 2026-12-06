@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Слова Kindle · Moonpage</title>
+  <link rel="icon" href="/assets/icon.svg">
+  <link rel="stylesheet" href="/assets/kindle.css">
+  <script defer src="/assets/theme.js"></script>
+  <script defer src="/assets/kindle.js"></script>
+</head>
+<body>
+  <main>
+    <header class="top"><div class="row split"><a href="/">← Moonpage</a><label>Тема<select data-theme-picker></select></label></div><h1>Слова Kindle</h1></header>
+    <nav class="row"><a href="/learn/kindle">Тренировка</a><a href="/learn/kindle#dictionary">Словарь</a><a href="/learn/sync">Синхронизация</a></nav>
+    <section class="panel">
+      <h2>Импорт по USB</h2>
+      <p>Подключите Kindle к ПК кабелем для передачи данных. Moonpage ищет слова Vocabulary Builder автоматически.</p>
+      <div class="row"><button id="scan">Проверить Kindle</button><button id="file">Выбрать копию vocab.db</button></div>
+      <p id="status" role="status">Открываем список…</p>
+    </section>
+    <section class="panel">
+      <div class="row split"><h2>Передача на телефон</h2><button class="primary" id="share" disabled>Показать QR-код</button></div>
+      <p>Подключите ПК и Android к одной доверенной сети Wi‑Fi.</p>
+      <div id="transfer" hidden>
+        <img id="qr" alt="QR-код для импорта слов Kindle">
+        <div>
+          <p>На телефоне откройте «Слова Kindle» и нажмите «Сканировать QR с ПК». Можно также вставить ссылку вручную.</p>
+          <label id="networkChoice" hidden>Адрес ПК <select id="addresses"></select></label>
+          <label>Ссылка для импорта <input id="link" readonly></label>
+          <div class="row"><button id="copy">Скопировать</button><button id="stop">Закрыть доступ</button></div>
+          <p id="expires" aria-live="off"></p>
+        </div>
+      </div>
+      <p id="transferStatus" role="status"></p>
+    </section>
+    <section class="panel">
+      <div class="row split"><h2>Словарь</h2><span id="count"></span></div>
+      <label>Поиск по слову, книге или контексту<input id="search" type="search" autocomplete="off"></label>
+      <ol id="words"></ol>
+      <button id="more" hidden>Показать ещё</button>
+    </section>
+  </main>
+</body>
+</html>

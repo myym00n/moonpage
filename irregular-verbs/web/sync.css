@@ -1,0 +1,8 @@
+.sync { width: min(100% - 32px, 640px); margin: 0 auto; padding: 22px 0 42px; }
+.sync-head { display: flex; justify-content: space-between; gap: 12px; }
+.sync p { font-size: 1.05rem; line-height: 1.5; margin: 0; }
+.sync h1 { margin: 12px 0 0; }
+#codes:not(:empty) { display: flex; flex-wrap: wrap; gap: 14px; }
+#codes figure { margin: 0; padding: 8px; border-radius: 10px; background: white; color: #192b29; text-align: center; }
+#codes img { display: block; width: min(200px, 65vw); aspect-ratio: 1; }
+#codes figcaption { font-size: .9rem; }

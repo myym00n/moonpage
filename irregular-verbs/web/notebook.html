@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Блокнот Kindle · Moonpage</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="notebook.css">
+  <script defer src="theme.js"></script>
+  <script defer src="notebook.js"></script>
+</head>
+<body>
+  <main class="notebook stack">
+    <header class="notebook-head"><button class="button compact" id="home">← Moonpage</button><select data-theme-picker aria-label="Тема"></select></header>
+    <div><h1>Блокнот Kindle</h1><p class="muted">Выделения, заметки и закладки из ваших книг.</p></div>
+    <section class="panel stack">
+      <div class="notebook-actions">
+        <button class="button fill compact" id="choose">Выбрать My Clippings.txt</button>
+        <button class="button compact" id="usb" hidden>Прочитать Kindle по USB</button>
+      </div>
+      <input id="file" type="file" accept=".txt,text/plain" hidden>
+      <p id="status" role="status" hidden></p>
+    </section>
+    <section id="workspace" class="stack" hidden>
+      <label class="search"><input id="search" type="search" placeholder="Поиск по тексту, книге и пометкам" aria-label="Поиск"></label>
+      <div class="notebook-filters">
+        <label class="field">Книга<select id="books"></select></label>
+        <label class="field">Тип<select id="types"></select></label>
+      </div>
+      <div class="notebook-actions">
+        <button class="button compact" id="selectAll">Выбрать найденное</button>
+        <button class="button compact" id="clear" disabled>Снять выбор</button>
+        <div class="notebook-actions">
+          <label class="field">Формат<select id="format"><option value="md">Markdown</option><option value="json">JSON</option><option value="csv">CSV</option></select></label>
+          <button class="button fill compact" id="export" disabled>Выгрузить 0</button>
+        </div>
+      </div>
+      <p class="muted" id="count"></p>
+      <ol class="notebook-list" id="entries"></ol>
+      <button class="button compact" id="more" hidden>Показать ещё</button>
+    </section>
+  </main>
+</body>
+</html>
