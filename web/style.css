@@ -101,7 +101,7 @@ body[data-role="phone"] .doc-name { display: none; }
   .toolbar button, .toolbar select { min-height: 33px; padding: 4px 6px; font-size: 13px; }
   .toolbar output { font-size: 13px; }
   footer { padding-inline: 8px; flex-wrap: wrap; gap: 3px 8px; }
-  body[data-role="desktop"] .top { flex-wrap: wrap; }
+  .top { flex-wrap: wrap; }
   #desktopActions { flex-wrap: wrap; }
 }
 
