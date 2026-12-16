@@ -6,16 +6,18 @@
   <title>Слова Kindle · Moonpage</title>
   <link rel="icon" href="/assets/icon.svg">
   <link rel="stylesheet" href="/assets/kindle.css">
+  <link rel="stylesheet" href="/assets/import-preview.css">
   <script defer src="/assets/theme.js"></script>
+  <script defer src="/assets/import-preview.js"></script>
   <script defer src="/assets/kindle.js"></script>
 </head>
 <body>
   <main>
-    <header class="top"><div class="row split"><a href="/">← Moonpage</a><label>Тема<select data-theme-picker></select></label></div><h1>Слова Kindle</h1></header>
-    <nav class="row"><a href="/learn/kindle">Тренировка</a><a href="/learn/kindle#dictionary">Словарь</a><a href="/learn/sync">Синхронизация</a></nav>
+    <header class="top"><div class="row split"><a href="/">← Moonpage</a></div><h1>Слова Kindle</h1></header>
+    <nav class="row"><a href="/learn/kindle">Тренировка</a><a href="/learn/kindle#dictionary">Словарь</a></nav>
     <section class="panel">
       <h2>Импорт по USB</h2>
-      <p>Подключите Kindle к ПК кабелем для передачи данных. Moonpage ищет слова Vocabulary Builder автоматически.</p>
+      <p>Подключите Kindle к ПК кабелем и проверьте список слов перед сохранением.</p>
       <div class="row"><button id="scan">Проверить Kindle</button><button id="file">Выбрать копию vocab.db</button></div>
       <p id="status" role="status">Открываем список…</p>
     </section>

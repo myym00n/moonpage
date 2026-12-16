@@ -15,6 +15,20 @@ transliteration and grammatical markers from Russian text, and groups senses
 into UTF-8 JSON files for offline lookup. The resulting lexicon is distributed
 under the same license. The program and its own exercise bank are separate.
 
+Offline Spanish–Russian dictionary
+
+Source: WikDict, published by Karl Bartel, based on Wiktionary contributors'
+data via DBnary. StarDict release dated 2026-11-26.
+https://www.wikdict.com/page/download
+https://download.wikdict.com/dictionaries/stardict/wikdict-es-ru.zip
+SHA-256: 22F49E2711BA9BEC345B42A0AF169E4A88D02BD1F63C8398F27034F0E0814A5D
+https://kaiko.getalp.org/about-dbnary/
+
+Licensed under CC BY-SA 4.0 International. See WIKDICT-LICENSE.txt.
+Moonpage converts StarDict HTML to plain text, filters entries without a
+Russian translation, normalizes headwords and groups the resulting senses
+into UTF-8 JSON files. These adapted data remain under CC BY-SA 4.0.
+
 Spaced repetition: ts-fsrs 5.4.2 (MIT).
 https://github.com/open-spaced-repetition/ts-fsrs/releases/tag/v5.4.2
 See FSRS-LICENSE.txt.

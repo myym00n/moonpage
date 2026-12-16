@@ -117,6 +117,8 @@ function paint() {
   const pages = { home: homePage, practice: practicePage, errors: errorsPage, dictionary: dictionaryPage,
     progress: progressPage, result: resultPage };
   $("content").innerHTML = pages[route]();
+  const swipe = $("content").querySelector(".swipe-stage");
+  if (swipe) CardSwipe.bind(swipe);
   if (route === "dictionary") refreshWords();
   if (route === "practice" && !paused && active?.feedback) $("nextAnswer")?.focus({ preventScroll: true });
 }
@@ -167,20 +169,36 @@ function readDraft() {
 }
 
 function explainQuestion(question, verb, example) {
-  if (question.mode === "triple") return [headTag("V1 · V2 · V3"), `<h1>${html(verb.meaning)}</h1>`, "<p>Введите три формы этого глагола.</p>"];
+  if (question.mode === "triple") return [headTag("V1 · V2 · V3"), `<h1 class="study-word">${html(verb.meaning)}</h1>`, "<p>Введите три формы этого глагола.</p>"];
   if (question.mode === "context") {
     const title = state.session.config.contextClue ? formTitle(question.form) : "Пропуск в предложении";
     return [headTag(title), `<span class="sentence" lang="en">${html(question.sentence).replace("{…}", blank)}</span>`,
-      `<p>${html(verb.meaning)} · <b lang="en">${html(verb.id)}</b></p>`,
+      `<p>${html(verb.meaning)}</p>`,
       example ? `<details class="context-translation" id="contextTranslation"${state.session.translationOpen ? " open" : ""}>
         <summary>Перевод предложения</summary><p>${html(example.translation)}</p></details>` : ""];
   }
-  return [headTag(formTitle(question.form)), `<h1>${html(verb.meaning)}</h1>`,
+  return [headTag(formTitle(question.form)), `<h1 class="study-word">${html(verb.meaning)}</h1>`,
     `<p>${question.options.length ? "Выберите" : "Напишите"} ${question.form === 0 ? "английский глагол" : "нужную форму глагола"}.</p>`];
 }
 
 function headTag(label) {
   return `<span class="tag">${label}</span>`;
+}
+
+function grammarHint(question, example) {
+  if (question.mode === "triple") return "Вспомните по порядку начальную форму, простое прошедшее и причастие прошедшего времени.";
+  if (question.mode === "context") {
+    if (question.form === 0) return "Посмотрите на конструкцию перед пропуском. После модальных глаголов, let’s и в просьбах используется начальная форма.";
+    if (question.form === 1) return "Проверьте, описывает ли предложение законченное событие в прошлом без вспомогательного глагола.";
+    return /(?:\b(?:have|has|had)|[’']ve)\s+(?:\w+\s+){0,3}\{/i.test(example?.text ?? question.sentence)
+      ? "После have, has или had в конструкции Perfect употребляется причастие прошедшего времени."
+      : "Для Perfect и пассивного залога употребляется причастие прошедшего времени. Проверьте вспомогательный глагол.";
+  }
+  return [
+    "Нужна словарная форма без частицы to.",
+    "Нужна форма, которая используется в утвердительном предложении в Past Simple.",
+    "Нужна форма, которая используется после have в Perfect или после be в пассивном залоге.",
+  ][question.form];
 }
 
 function practicePage() {
@@ -192,40 +210,48 @@ function practicePage() {
   const verb = engine.byId.get(question.id);
   const example = engine.contextExample(question);
   const feedback = session.feedback;
-  const submitted = feedback?.details ?? [];
   const answered = session.answered;
   const attempted = session.submitted.length;
   const length = Math.max(attempted, session.source === "errors" ? answered + session.queue.length + Number(!feedback) : session.ids.length);
   const choices = question.options.map((word, index) => {
-    const answer = submitted[0];
-    const correct = answer?.expected.includes(word);
-    const wrong = answer && !answer.correct && word === answer.value;
-    return `<button class="answer ${correct ? "correct" : wrong ? "wrong" : ""}" type="button"
-      ${feedback ? "disabled" : ""} data-action="choose" data-index="${index}"><span class="pick">${index + 1}</span><span lang="en">${html(word)}</span></button>`;
-  }).join("");
+    return `<button class="answer" type="button" data-action="choose" data-swipe-option
+      data-index="${index}"><span class="pick">${index + 1}</span><span lang="en" class="study-word">${html(word)}</span></button>`;
+  });
   const typed = question.expected.map((_, index) => {
     const form = question.form ?? index;
-    const answer = submitted[index];
     const title = question.mode === "context" && !session.config.contextClue ? "Ваша форма" : formTitle(form);
-    return `<label class="field ${answer ? answer.correct ? "good" : "bad" : ""}"><span>${title}</span>
-      <input type="text" name="answer" value="${html(answer?.value ?? draft[index] ?? "")}" placeholder="Напишите по-английски"
+    return `<label class="field"><span>${title}</span>
+      <input type="text" name="answer" value="${html(draft[index] ?? "")}" placeholder="Напишите по-английски"
         lang="en" maxlength="80" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off"
-        enterkeyhint="${index === question.expected.length - 1 ? "done" : "next"}" ${feedback ? "readonly" : "required"}></label>`;
+        enterkeyhint="${index === question.expected.length - 1 ? "done" : "next"}" required></label>`;
   }).join("");
   const hint = session.hinted
-    ? `<p class="hint">${question.mode === "context" ? html(formTitle(question.form)) + ". " : ""}${question.form === 0 ? `Первая буква: <b lang="en">${html(verb.id[0])}</b>.` : `Начальная форма: <b lang="en">${html(verb.id)}</b>.`}</p>`
+    ? `<p class="hint">${html(grammarHint(question, example))}</p>`
     : "";
-  return `<section class="stack">
-    <div class="practice-head"><div class="practice-subhead">
-      <span>Задание ${answered + Number(!feedback)}</span>
-      <span>${question.repeat ? "Повторение ошибки" : `${attempted} / ${length} в занятии`}</span>
-    </div><progress value="${attempted}" max="${length || 1}" aria-label="Прогресс занятия"></progress></div>
-    <div class="question-box">${explainQuestion(question, verb, feedback ? null : example).join("")}</div>
-    ${question.options.length ? `<div class="answers">${choices}</div>` : `<form id="answerForm" class="typed">${typed}
-      ${feedback ? "" : '<button type="submit" class="button fill wide">Проверить</button>'}</form>`}
-    ${feedback ? feedbackHTML(question, verb, feedback, example) : `${hint}<div class="assist">
+  const swipeChoices = choices.length === 4;
+  const [tag, main, description, translation = ""] = explainQuestion(question, verb, feedback ? null : example);
+  const prompt = tag + main + description;
+  return `<section class="study-layout">
+    <div class="study-reference stack">
+      <div class="practice-head"><div class="practice-subhead">
+        <span>Задание ${answered + Number(!feedback)}</span>
+        <span>${question.repeat ? "Повторение ошибки" : `${attempted} / ${length} в занятии`}</span>
+      </div><progress value="${attempted}" max="${length || 1}" aria-label="Прогресс занятия"></progress></div>
+      ${feedback ? feedbackHTML(question, verb, feedback, example) : translation + hint}
+    </div>
+    <div class="study-dock">
+    ${feedback ? button(`Дальше ${icon("arrow")}`, "next", "primary wide", 'id="nextAnswer"') :
+      swipeChoices ? `<div class="swipe-stage verb-swipe" data-swipe="on" role="group" aria-label="Варианты ответа">
+      <div class="swipe-rail">${choices.slice(0, 2).join("")}</div>
+      <div class="question-box study-card swipe-face" data-swipe-face>${prompt}</div>
+      <div class="swipe-rail">${choices.slice(2).join("")}</div>
+    </div>` : `<div class="question-box study-card">${prompt}</div>
+      ${question.options.length ? `<div class="answers">${choices.join("")}</div>` : `<form id="answerForm" class="typed">${typed}
+      <button type="submit" class="button primary wide">Проверить</button></form>`}`}
+    ${feedback ? "" : `<div class="assist">
       ${session.hinted ? "" : '<button type="button" class="link-button" data-action="hint">Подсказка</button>'}
       <button type="button" class="link-button" data-action="skip">Не помню</button></div>`}
+    </div>
   </section>`;
 }
 
@@ -253,8 +279,7 @@ function feedbackHTML(question, verb, feedback, example) {
       <h2>${example ? "Перевод предложения" : "Перевод глагола"}</h2>
       <p class="answer-translation">${html(translation)}</p>
     </div>
-    </div>
-    ${button(`Дальше ${icon("arrow")}`, "next", "fill wide", 'id="nextAnswer"')}`;
+    </div>`;
 }
 
 function errorsPage() {
@@ -380,14 +405,12 @@ function paintSetup() {
 
 function showPreferences() {
   dialog("Настройки", `<div class="stack">
-    <label class="field">Тема<select data-theme-picker></select></label>
     <label class="field">Произношение<select id="accent">${selectOptions({ "en-US": "Американское", "en-GB": "Британское" }, state.settings.accent)}</select></label>
     <p class="note">Для озвучки нужен установленный английский голос. Задания и прогресс доступны офлайн.</p>
     <p class="note"><b>${engine.bank.length} глаголов</b> с вариантами написания и контекстами. Схемы AAA, ABB и другие определяются по основным формам.</p>
     <p class="note">Форма считается закреплённой после двух верных ответов, включая самостоятельный ввод. Глагол закреплён, когда отработаны все три формы.</p>
     <div class="split">${button("Экспорт прогресса", "export", "compact")}${button("Импорт прогресса", "import", "compact")}</div>
   </div>`);
-  window.MoonpageTheme?.fill($("sheet"));
 }
 
 function pronounce(verb, form, word) {

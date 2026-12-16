@@ -9,8 +9,9 @@
     for (const clip of text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split(/^={5,}[ \t]*$/m)) {
       const [heading, meta, ...lines] = clip.trim().split("\n");
       if (!heading || !meta) continue;
-      const parts = heading.trim().match(/^(.*?)\s+\(([^()]*)\)$/);
-      const title = parts?.[1] || heading.trim();
+      const cleanHeading = heading.trim().replace(/(?:\s+\(\d{1,3}\))+$/, "");
+      const parts = cleanHeading.match(/^(.*?)\s+\(([^()]*)\)$/);
+      const title = parts?.[1] || cleanHeading;
       const author = parts?.[2] || "";
       const source = meta.trim();
       const type = /highlight|выделени/i.test(source) ? "highlight" : /bookmark|закладк/i.test(source) ? "bookmark"
@@ -48,6 +49,7 @@
   const bridge = root.VerbAndroid;
   const desktop = location.pathname.startsWith("/learn/");
   let items = [];
+  let importing = false;
   let selected = new Set(), limit = 45;
   const db = new Promise((resolve, reject) => {
     const request = indexedDB.open("moonpage-notebook", 1);
@@ -77,24 +79,47 @@
   }
 
   async function importText(text) {
+    if (importing) return;
+    importing = true;
+    try { await previewImport(text); }
+    finally { importing = false; }
+  }
+
+  async function previewImport(text) {
+    await ready;
     const clips = parse(text);
     if (!clips.length) throw new Error("В файле не найдены записи My Clippings.");
     if (clips.length > 20000) throw new Error("Один файл может содержать до 20 000 записей.");
-    const incoming = [];
+    const incoming = new Map();
+    const existing = new Map(items.map(item => [item.id, item]));
     const encoder = new TextEncoder();
     for (const item of clips) {
       const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify(item))));
-      incoming.push({ ...item, id: [...hash].map(byte => byte.toString(16).padStart(2, "0")).join(""), annotation: "" });
+      const id = [...hash].map(byte => byte.toString(16).padStart(2, "0")).join("");
+      incoming.set(id, { ...item, id });
     }
-    let added = 0;
+    const selection = await root.KindleImportPreview.choose([...incoming.values()].map(item => ({
+      id: item.id, title: `${types[item.type]} · ${item.title}`,
+      meta: [item.author, item.source].filter(Boolean).join(" · "), context: item.text,
+      note: existing.get(item.id)?.annotation, selected: !existing.has(item.id),
+    })), { heading: "Предпросмотр записей Kindle", unit: "записей", noteLimit: 4000 });
+    if (!selection) { notice("Импорт отменён."); return; }
+    let added = 0, updated = 0;
     await access("readwrite", store => {
-      for (const item of incoming) {
-        const request = store.get(item.id);
-        request.onsuccess = () => { if (!request.result) { store.put(item); added++; } };
+      for (const { id, annotation } of selection) {
+        const request = store.get(id);
+        request.onsuccess = () => {
+          if (request.result) {
+            if (request.result.annotation !== annotation) { store.put({ ...request.result, annotation }); updated++; }
+          } else {
+            store.put({ ...incoming.get(id), annotation });
+            added++;
+          }
+        };
       }
     });
     await refresh();
-    notice(`Добавлено записей: ${added}. Всего: ${items.length}.`);
+    notice(`Добавлено записей: ${added}. Обновлено пометок: ${updated}.`);
   }
 
   function visible() {
@@ -124,6 +149,10 @@
     clip.textContent = item.text;
     clip.hidden = !item.text;
     raw.textContent = [item.author, item.page && `стр. ${item.page}`, item.position && `позиция ${item.position}`, item.date].filter(Boolean).join(" · ");
+    const annotation = document.createElement("p");
+    annotation.hidden = !item.annotation;
+    annotation.className = "notebook-annotation";
+    annotation.textContent = item.annotation ? `Моя пометка · ${item.annotation}` : "";
     summary.textContent = item.annotation ? "Метаданные и моя пометка" : "Метаданные и пометка";
     const source = document.createElement("p");
     source.textContent = item.source;
@@ -134,11 +163,11 @@
     save.textContent = "Сохранить пометку";
     save.onclick = async () => {
       const updated = { ...item, annotation: note.value.trim() };
-      try { await access("readwrite", store => store.put(updated)); item.annotation = updated.annotation; notice("Пометка сохранена."); }
+      try { await access("readwrite", store => store.put(updated)); await refresh(); notice("Пометка сохранена."); }
       catch { notice("Не удалось сохранить пометку."); }
     };
     details.append(summary, source, note, save);
-    li.append(label, raw, clip, details);
+    li.append(label, raw, clip, annotation, details);
     return li;
   }
 
@@ -198,5 +227,6 @@
     link.href = url; link.download = name; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
-  refresh().catch(() => notice("Не удалось открыть хранилище блокнота."));
+  const ready = refresh();
+  ready.catch(() => notice("Не удалось открыть хранилище блокнота."));
 })(globalThis);

@@ -1,8 +1,0 @@
-:root { font: 17px/1.5 system-ui, sans-serif; color: #172d28; background: #f3f6f1; }
-* { box-sizing: border-box; }
-[hidden] { display: none !important; }
-main { max-width: 500px; margin: 8vh auto; padding: 24px; }
-h1, p { margin: 0 0 15px; }
-a { display: inline-block; padding: 10px 15px; border-radius: 10px; background: #173c34; color: white; text-decoration: none; font-weight: 650; }
-label { display: block; margin-top: 20px; }
-input { display: block; width: 100%; padding: 8px; font: inherit; }

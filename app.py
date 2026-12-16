@@ -14,7 +14,9 @@ from tkinter import filedialog, messagebox
 
 from aiohttp import web
 
-from server import PadServer
+from urllib.parse import urlencode
+
+from study_server import StudyServer
 
 
 DEFAULT_PORT = 8765
@@ -27,10 +29,9 @@ def default_state_dir():
     return legacy if legacy.is_dir() else local / "Moonpage"
 
 
-async def serve(port, ready, stop, state_dir, picker, kindle_picker):
-    model = PadServer(state_dir / "workspace.json", picker, kindle_picker)
+async def serve(port, ready, stop, state_dir, kindle_picker):
+    model = StudyServer(state_dir, kindle_picker)
     await asyncio.to_thread(model.kindle.restore)
-    await model.restore()
     runner = web.AppRunner(model.app, access_log=None, shutdown_timeout=2)
     await runner.setup()
     try:
@@ -41,25 +42,23 @@ async def serve(port, ready, stop, state_dir, picker, kindle_picker):
                 raise
             await web.TCPSite(runner, "127.0.0.1", 0).start()
         port = runner.addresses[0][1]
-        model.runner, model.port = runner, port
-        model.lan_monitor = asyncio.create_task(model.watch_interfaces())
-        if kindle_picker is not None:
-            model.kindle.monitor = asyncio.create_task(model.kindle.watch())
+        model.port = port
         ready.put((model, port, None))
         await asyncio.to_thread(stop.wait)
     finally:
         await runner.cleanup()
 
 
-def start_server(port, ready, stop, state_dir, picker=None, kindle_picker=None):
+def start_server(port, ready, stop, state_dir, kindle_picker=None):
     try:
-        asyncio.run(serve(port, ready, stop, state_dir, picker, kindle_picker))
+        asyncio.run(serve(port, ready, stop, state_dir, kindle_picker))
     except Exception as error:
         ready.put((None, None, error))
 
 
 def editor_url(model, port, path="/"):
-    return f"http://127.0.0.1:{port}{path}#desktop={model.desktop_key}"
+    fragment = urlencode({"desktop": model.desktop_key, "next": path})
+    return f"http://127.0.0.1:{port}/#{fragment}"
 
 
 def windows_main(port, state_dir, activation_pending):
@@ -75,13 +74,10 @@ def windows_main(port, state_dir, activation_pending):
     stop = threading.Event()
     state = {}
 
-    async def choose_file(current_path, kind="pdf"):
-        response = Future()
-        dialogs.put((response, current_path, kind))
-        return await asyncio.wrap_future(response)
-
     async def choose_database(current_path):
-        return await choose_file(current_path, "kindle")
+        response = Future()
+        dialogs.put((response, current_path))
+        return await asyncio.wrap_future(response)
 
     def check_requests():
         if state and activation_pending():
@@ -93,18 +89,17 @@ def windows_main(port, state_dir, activation_pending):
         if stop.is_set():
             return
         try:
-            response, current_path, kind = dialogs.get_nowait()
+            response, current_path = dialogs.get_nowait()
         except queue.Empty:
             root.after(80, check_requests)
             return
         if response.set_running_or_notify_cancel():
             folder = current_path.parent if current_path else Path.home()
-            pdf = kind == "pdf"
             root.attributes("-topmost", True)
             try:
                 selected = filedialog.askopenfilename(
-                    parent=root, title="Moonpage · выбрать PDF" if pdf else "Moonpage · выбрать копию vocab.db",
-                    initialdir=folder, filetypes=[("Документы PDF", "*.pdf")] if pdf else [("База Kindle", "*.db")],
+                    parent=root, title="Moonpage · выбрать копию vocab.db",
+                    initialdir=folder, filetypes=[("База Kindle", "*.db")],
                 )
                 response.set_result(selected)
             except tk.TclError as error:
@@ -118,10 +113,6 @@ def windows_main(port, state_dir, activation_pending):
             messagebox.showerror("Moonpage", "Не удалось открыть браузер Windows.", parent=root)
 
     def close_app():
-        model = state.get("model")
-        if model and model.writing:
-            messagebox.showinfo("Moonpage", "Дождитесь сохранения PDF.", parent=root)
-            return
         stop.set()
         root.destroy()
 
@@ -142,12 +133,13 @@ def windows_main(port, state_dir, activation_pending):
         tray_image = artwork.convert("RGBA")
     tray = pystray.Icon("Moonpage", tray_image, "Moonpage", pystray.Menu(
         pystray.MenuItem("Открыть Moonpage", lambda icon, item: commands.put(open_editor), default=True),
-        pystray.MenuItem("Слова Kindle", lambda icon, item: commands.put(lambda: open_editor("/kindle"))),
+        pystray.MenuItem("Слова Kindle", lambda icon, item: commands.put(lambda: open_editor("/learn/kindle"))),
+        pystray.MenuItem("Неправильные глаголы", lambda icon, item: commands.put(lambda: open_editor("/learn/verbs"))),
         pystray.MenuItem("Блокнот Kindle", lambda icon, item: commands.put(lambda: open_editor("/learn/notebook"))),
         pystray.MenuItem("Выход", lambda icon, item: commands.put(close_app)),
     ))
     threading.Thread(target=tray.run, daemon=True).start()
-    worker = threading.Thread(target=start_server, args=(port, ready, stop, state_dir, choose_file, choose_database), daemon=True)
+    worker = threading.Thread(target=start_server, args=(port, ready, stop, state_dir, choose_database), daemon=True)
     worker.start()
     root.after(100, check_server)
     root.after(80, check_requests)

@@ -20,13 +20,24 @@
   };
   const parts = { n: "сущ.", v: "гл.", adj: "прил.", adv: "нареч.", interj: "межд.", prop: "имя собств.",
     pron: "местоим.", prep: "предлог", conj: "союз", article: "артикль", phrase: "выражение", num: "числ." };
-  const cache = new Map();
-  let index;
+  const spanishTopics = {
+    story: { title: "Язык художественных книг", words: ["mirar", "susurrar", "sonreír", "dudar", "temblar", "sombra", "silencio", "mirada", "huella", "olvidar", "despertar", "ocultar", "asombro"] },
+    travel: { title: "Путешествия", words: ["viaje", "equipaje", "billete", "andén", "estación", "salida", "llegada", "alojamiento", "reserva", "mapa", "frontera", "ciudad"] },
+    everyday: { title: "На каждый день", words: ["hola", "gracias", "por favor", "mañana", "ahora", "todavía", "quizá", "siempre", "nunca", "calle", "puerta", "comida", "agua"] },
+  };
+  const fold = value => value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+  const bucket = word => fold(word).padEnd(2, "_").slice(0, 2).replace(/[^a-z]/g, "_");
 
-  const normalize = value => String(value ?? "").trim().toLowerCase().replace(/[’‘]/g, "'")
-    .replace(/[‐‑–]/g, "-").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ");
-  const bucket = word => word.padEnd(2, "_").slice(0, 2).replace(/[^a-z]/g, "_");
-  const valid = word => /^[a-z][a-z0-9.' -]{0,99}$/.test(word);
+  function makeDictionary(language) {
+    const spanish = language === "es";
+    const cache = new Map();
+    let index;
+    const normalize = value => {
+      const clean = String(value ?? "").normalize("NFKC").trim().toLowerCase().replace(/[’‘]/g, "'")
+        .replace(/[‐‑–]/g, "-").replace(/\s+/g, " ");
+      return spanish ? clean : fold(clean);
+    };
+    const valid = word => (spanish ? /^[a-záéíóúüñ][a-záéíóúüñ0-9.,' /¡!¿?()-]{0,99}$/ : /^[a-z][a-z0-9.' -]{0,99}$/).test(word);
 
   function metadata() {
     if (!index) index = get("index").catch(error => { index = null; throw error; });
@@ -34,7 +45,7 @@
   }
 
   async function get(name) {
-    const response = await fetch(`lexicon/${name}.json`);
+    const response = await fetch(`lexicon/${spanish ? "es-" : ""}${name}.json`);
     if (!response.ok) throw new Error(`Packaged lexicon ${name}: HTTP ${response.status}`);
     return response.json();
   }
@@ -73,8 +84,10 @@
     return [...candidates];
   }
 
-  async function lookup(stem, seen, bank) {
-    for (const word of new Set([...inflections(normalize(stem), bank), ...inflections(normalize(seen), bank)])) {
+  async function lookup(stem, seen, bank = []) {
+    const keys = [normalize(stem), normalize(seen)];
+    const candidates = spanish ? keys : keys.flatMap(word => inflections(word, bank));
+    for (const word of new Set(candidates)) {
       const found = await exact(word);
       if (found) return found;
     }
@@ -88,5 +101,9 @@
       .slice(0, 30).map(word => ({ word, senses: prefix[word] }));
   }
 
-  root.KindleDictionary = { topics, parts, metadata, exact, lookup, search, normalize };
+    return { topics: spanish ? spanishTopics : topics, parts, metadata, exact, lookup, search, normalize };
+  }
+  const english = makeDictionary("en");
+  const spanish = makeDictionary("es");
+  root.KindleDictionary = { ...english, forLanguage: language => language === "es" ? spanish : english };
 })(globalThis);

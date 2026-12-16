@@ -1,0 +1,95 @@
+.swipe-stage {
+  --rail: clamp(55px, 17.5vw, 96px);
+  display: grid;
+  grid-template-areas: "left face right";
+  grid-template-columns: var(--rail) minmax(0, 1fr) var(--rail);
+  gap: clamp(4px, 1.5vw, 10px);
+  align-items: stretch;
+  isolation: isolate;
+}
+.swipe-stage[data-swipe="off"].kindle-swipe { grid-template: "face" auto / minmax(0, 1fr); }
+.kindle-swipe[data-swipe="off"] .swipe-rail, .kindle-swipe[data-swipe="off"] + .swipe-help { display: none; }
+.swipe-rail { display: grid; grid-template-rows: repeat(2, minmax(48px, 1fr)); gap: 7px; min-width: 0; }
+.swipe-rail:first-child { grid-area: left; }
+.swipe-rail:last-child { grid-area: right; }
+.swipe-face {
+  grid-area: face;
+  z-index: 1;
+  min-width: 0;
+  transform: translate(var(--drag-x, 0), var(--drag-y, 0)) rotate(var(--drag-angle, 0));
+  transition: transform 160ms ease-out;
+}
+[data-swipe="on"] .swipe-face { touch-action: none; user-select: none; cursor: grab; }
+[data-dragging] .swipe-face { transition: none; cursor: grabbing; }
+.swipe-rail button {
+  min-height: 48px;
+  width: 100%;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  text-align: center;
+  padding: 5px 2px;
+  gap: 2px;
+  border-radius: 9px;
+  font-size: clamp(.74rem, 3.65vw, .98rem);
+  line-height: 1.12;
+  overflow-wrap: anywhere;
+}
+.swipe-rail button[data-active] {
+  position: relative;
+  z-index: 2;
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 4px var(--white);
+}
+.swipe-rail .pick { min-height: 15px; min-width: 17px; }
+.swipe-help { color: var(--muted); font-size: .73rem; text-align: center; }
+.study-card {
+  background: var(--study-card-surface, var(--white)); color: var(--ink);
+  border: 2px solid var(--ink); border-radius: 17px; text-align: center;
+}
+.study-word {
+  font-family: Georgia, "Noto Serif", serif;
+  letter-spacing: -.025em;
+  font-weight: 700;
+}
+.verb-swipe .question-box { display: grid; align-content: center; min-height: clamp(178px, 29dvh, 270px); padding: 10px clamp(6px, 1.9vw, 14px); }
+.verb-swipe .question-box h1 { font-size: clamp(1.19rem, 5.85vw, 1.74rem); }
+.verb-swipe .sentence { font-size: clamp(1.09rem, 4.65vw, 1.54rem); overflow-wrap: anywhere; }
+.verb-swipe .tag { justify-self: center; max-width: 100%; white-space: normal; }
+.verb-swipe .context-translation { overflow-wrap: anywhere; }
+.swipe-rail .answer.correct::after { content: "✓"; }
+.swipe-rail .answer.wrong::after { content: "✕"; }
+.study-layout {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) minmax(0, auto);
+  min-width: 0;
+  min-height: 0;
+  gap: 8px;
+}
+.study-reference { align-content: start; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; }
+.study-dock { display: grid; align-content: start; gap: 8px; min-height: 0; min-width: 0; }
+.study-dock:focus-within { scroll-margin-block-end: 8px; }
+.work #shell {
+  display: flex; flex-direction: column; padding-top: env(safe-area-inset-top);
+  height: 100vh; height: var(--study-viewport-height, 100dvh);
+}
+.work #content { flex: 1; min-height: 0; display: grid; }
+.work #content > .empty { align-self: center; }
+:root:is([data-theme="paper"],[data-theme="ink"],[data-theme="moon"]) .button.primary:not(:disabled) {
+  color: var(--page); background: var(--ink); border-color: var(--ink);
+}
+.primary:hover, .primary:focus-visible { box-shadow: inset 0 0 0 2px var(--page); }
+@media (min-height: 570px) and (orientation: portrait) {
+  .study-layout { padding-bottom: clamp(54px, 16dvh, 155px); }
+  .study-dock:has(form:not([hidden])) { gap: clamp(16px, 5dvh, 42px); }
+}
+html[data-short-study] .study-layout { padding-bottom: 0; }
+html[data-short-study] .study-dock:has(form:not([hidden])) {
+  gap: 8px; overflow-y: auto;
+  max-height: max(75px, calc(var(--study-viewport-height, 100dvh) - 80px));
+}
+@media (max-height: 470px) {
+  .verb-swipe .question-box { min-height: 112px; }
+}
+@media (prefers-reduced-motion: reduce) { .swipe-face { transition: none; } }

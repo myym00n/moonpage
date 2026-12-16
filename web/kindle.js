@@ -26,10 +26,12 @@ function renderWords() {
     const heading = document.createElement("div");
     heading.className = "row";
     const word = document.createElement("strong");
-    word.lang = "en";
+    const spanish = card.id.startsWith("es:");
+    word.lang = spanish ? "es" : "en";
     word.textContent = card.stem;
     const dictionary = document.createElement("a");
-    dictionary.href = "https://dictionary.cambridge.org/dictionary/english-russian/" + encodeURIComponent(card.stem.replace(/\s+/g, "-"));
+    dictionary.href = spanish ? "https://www.wikdict.com/es-ru/" + encodeURIComponent(card.stem)
+      : "https://dictionary.cambridge.org/dictionary/english-russian/" + encodeURIComponent(card.stem.replace(/\s+/g, "-"));
     dictionary.target = "_blank";
     dictionary.rel = "noopener noreferrer";
     dictionary.textContent = "В словаре";
@@ -37,15 +39,29 @@ function renderWords() {
     item.append(heading);
     if (card.context) {
       const context = document.createElement("p");
-      context.lang = "en";
+      context.lang = word.lang;
       context.textContent = card.context;
       item.append(context);
     }
     if (card.book) {
       const book = document.createElement("small");
-      book.textContent = card.book;
+      book.textContent = (card.books || [card.book]).join(" · ");
       item.append(book);
     }
+    if (card.annotation) {
+      const note = document.createElement("p");
+      note.textContent = `Моя пометка · ${card.annotation}`;
+      item.append(note);
+    }
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Удалить слово";
+    remove.onclick = async () => {
+      if (!window.confirm(`Удалить «${card.stem}» из списка на ПК?`)) return;
+      try { await post("/kindle/import", { remove: card.id }); await refresh(); }
+      catch (error) { $("status").textContent = error.message; }
+    };
+    item.append(remove);
     return item;
   }));
   $("more").hidden = limit >= found.length;
@@ -70,8 +86,17 @@ async function importWords(file) {
   $("scan").disabled = $("file").disabled = true;
   $("status").textContent = file ? "Выберите копию базы Kindle на этом компьютере." : "Ищем Kindle и читаем список слов…";
   try {
-    const result = await post("/kindle/import", { file });
+    const result = await post("/kindle/import", { file, preview: true });
     $("status").textContent = result.status;
+    if (result.previewId) {
+      const selection = await KindleImportPreview.choose(result.cards.map(card => ({
+        id: card.id, title: card.stem, meta: (card.books || [card.book]).filter(Boolean).join(" · "),
+        context: card.context, note: card.annotation, selected: !card.existing,
+      })), { heading: "Предпросмотр слов Kindle", unit: "слов", noteLimit: 800 });
+      if (!selection) { $("status").textContent = "Импорт отменён."; return; }
+      const saved = await post("/kindle/import", { previewId: result.previewId, selection });
+      $("status").textContent = saved.status;
+    }
     await refresh();
   } catch {
     $("status").textContent = "Импорт не удался. Проверьте подключение и повторите попытку.";

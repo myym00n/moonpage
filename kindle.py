@@ -1,11 +1,8 @@
 import asyncio
 import ctypes
 import hashlib
-import hmac
-import io
 import json
 import re
-import secrets
 import shutil
 import sqlite3
 import subprocess
@@ -16,12 +13,9 @@ import unicodedata
 from contextlib import closing
 from pathlib import Path
 
-import qrcode
 from aiohttp import web
-from qrcode.image.pure import PyPNGImage
 
-from document import store_workspace
-from progress_transfer import MAX_PROGRESS, ProgressExchange
+from storage import store_workspace
 
 
 MAX_DATABASE = 32 * 1024 * 1024
@@ -30,18 +24,41 @@ MAX_TRANSFER = 4_000_000
 MAX_KNOWN = 275_000
 TRANSFER_LIFETIME = 600
 USB_HELPER = Path(__file__).with_name("assets") / "kindle-usb.ps1"
-WEB = Path(__file__).with_name("web")
 CARD_FIELDS = ("id", "word", "stem", "context", "book", "saved")
 CHECKSUM = re.compile(r"[a-f0-9]{64}\Z")
 
 
 def card_checksum(card):
     fields = [card[field] for field in CARD_FIELDS]
+    if card.get("books") or card.get("annotation"):
+        fields.extend((card.get("books", []), card.get("annotation", "")))
     return hashlib.sha256(json.dumps(fields, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
 def clean(value, limit):
     return " ".join(value[:limit].split()) if isinstance(value, str) else ""
+
+def without_copy_number(text):
+    return re.sub(r"(?:\s*\(\d{1,3}\))+\Z", "", text).rstrip()
+
+
+def card_books(card):
+    return list(dict.fromkeys(book for book in [card["book"], *card.get("books", [])] if book))[:16]
+
+
+def merge_card(old, incoming):
+    if old is None:
+        return incoming
+    latest, other = (incoming, old) if incoming["saved"] >= old["saved"] else (old, incoming)
+    result = {**latest, "context": latest["context"] or other["context"], "book": latest["book"] or other["book"]}
+    books = list(dict.fromkeys(card_books(result) + card_books(other)))[:16]
+    if len(books) > 1:
+        result["books"] = books
+    if "annotation" in incoming:
+        result["annotation"] = incoming["annotation"]
+    elif "annotation" in old:
+        result["annotation"] = old["annotation"]
+    return result
 
 
 def read_vocabulary(path):
@@ -59,14 +76,17 @@ def read_vocabulary(path):
                            for column in ("stem", "lang", "timestamp"))
         cards, by_word_id = {}, {}
         for row in db.execute(f"SELECT id, word, {fields} FROM WORDS LIMIT 16000"):
-            language = clean(row["lang"], 16).lower()
-            if language and not (language == "en" or language.startswith(("en-", "en_"))):
+            language = re.split("[-_]", clean(row["lang"], 16).lower(), maxsplit=1)[0]
+            spanish = language in ("es", "spa")
+            if not spanish and language not in ("", "en", "eng"):
                 continue
-            word = clean(row["word"], 120)
-            stem = clean(row["stem"], 120) or word
+            word = without_copy_number(clean(row["word"], 120))
+            stem = without_copy_number(clean(row["stem"], 120)) or word
             key = unicodedata.normalize("NFKC", stem).casefold().replace("’", "'")
             if not key:
                 continue
+            if spanish:
+                key = "es:" + key
             by_word_id[row["id"]] = key
             stamp = row["timestamp"] if type(row["timestamp"]) is int and 0 <= row["timestamp"] <= 9_999_999_999_999 else 0
             if key not in cards or stamp >= cards[key]["saved"]:
@@ -84,21 +104,29 @@ def attach_context(db, tables, cards, by_word_id):
     if "book_info" in tables:
         book_columns = {row["name"].lower() for row in db.execute("PRAGMA table_info(BOOK_INFO)")}
         if {"id", "title"} <= book_columns:
-            title_by_book = {row["id"]: clean(row["title"], 180) for row in db.execute("SELECT id, title FROM BOOK_INFO LIMIT 16000")}
+            title_by_book = {row["id"]: without_copy_number(clean(row["title"], 180)) for row in db.execute("SELECT id, title FROM BOOK_INFO LIMIT 16000")}
     fields = ", ".join(column if column in columns else f"NULL AS {column}"
                        for column in ("usage", "book_key", "timestamp"))
     seen = set()
     order = "ORDER BY timestamp DESC" if "timestamp" in columns else ""
     for row in db.execute(f"SELECT word_key, {fields} FROM LOOKUPS {order} LIMIT 64000"):
         key = by_word_id.get(row["word_key"])
-        if key is None or key in seen:
+        if key is None:
             continue
         context = clean(row["usage"], 650)
         title = title_by_book.get(row["book_key"], "")
         if not context and not title:
             continue
+        card = cards[key]
+        if key in seen:
+            if title and not card["book"]:
+                card["book"] = title
+            books = card_books(card)
+            if title and title not in books and len(books) < 16:
+                card["books"] = [*books, title]
+            continue
         seen.add(key)
-        cards[key]["context"], cards[key]["book"] = context, title
+        card["context"], card["book"] = context, title
         if type(row["timestamp"]) is int and 0 <= row["timestamp"] <= 9_999_999_999_999:
             cards[key]["saved"] = max(cards[key]["saved"], row["timestamp"])
 
@@ -198,198 +226,100 @@ class KindleLibrary:
         self.cards = {}
         self.lock = asyncio.Lock()
         self.status = "Подключите Kindle по USB или выберите копию vocab.db на компьютере."
-        self.fingerprint = None
-        self.monitor = None
         self.revision = 0
+        self.pending = None
 
     def restore(self):
         if self.path.is_file():
             try:
                 with self.path.open(encoding="utf-8") as file:
-                    self.cards = {card["id"]: card for card in json.load(file)["cards"]}
+                    for card in json.load(file)["cards"]:
+                        kind = "es:" if card["id"].startswith("es:") else ""
+                        stem = without_copy_number(card["stem"]) or card["stem"]
+                        word_id = kind + (without_copy_number(card["id"][len(kind):]) or stem.casefold())
+                        card = {**card, "id": word_id, "stem": stem, "word": without_copy_number(card["word"]) or stem,
+                                "book": without_copy_number(card["book"])}
+                        if card.get("books"):
+                            card["books"] = card_books({**card, "books": [without_copy_number(book) for book in card["books"]]})
+                        self.cards[word_id] = merge_card(self.cards.get(word_id), card)
+                    self.cards = dict(sorted(self.cards.items(), key=lambda row: (-row[1]["saved"], row[0])))
             except (OSError, ValueError, TypeError, KeyError):
                 self.status = "Не удалось открыть список на ПК. Можно повторить импорт."
 
     def snapshot(self):
         return {"version": 1, "cards": list(self.cards.values())}
 
-    async def import_cards(self, source=None, quiet=False):
+    async def import_cards(self, source=None, preview=False):
         async with self.lock:
             try:
                 with tempfile.TemporaryDirectory(prefix="listpad-kindle-") as directory:
                     folder = Path(directory)
                     if source is not None:
                         await asyncio.to_thread(read_copy, source, folder)
-                        status, fingerprint = "copied", None
+                        status = "copied"
                     else:
-                        status, fingerprint = await asyncio.to_thread(scan_usb, folder, self.fingerprint if quiet else None)
+                        status, _ = await asyncio.to_thread(scan_usb, folder, None)
                     if status == "unchanged":
                         return
                     if status != "copied":
-                        self.fingerprint = None
-                        if status != "absent" or not quiet:
-                            self.status = {
-                                "absent": "Kindle не найден. Проверьте кабель и подключение USB.",
-                                "missing": "Kindle найден, но Windows не видит vocab.db. Если у вас есть копия базы, выберите её.",
-                                "unavailable": "Не удалось прочитать Kindle по USB. Проверьте подключение или выберите копию базы.",
-                            }.get(status, "Не удалось скопировать базу Kindle.")
+                        self.status = {
+                            "absent": "Kindle не найден. Проверьте кабель и подключение USB.",
+                            "missing": "Kindle найден, но Windows не видит vocab.db. Если у вас есть копия базы, выберите её.",
+                            "unavailable": "Не удалось прочитать Kindle по USB. Проверьте подключение или выберите копию базы.",
+                        }.get(status, "Не удалось скопировать базу Kindle.")
                         return
                     incoming = await asyncio.to_thread(read_vocabulary, folder / "vocab.db")
-                merged = dict(self.cards)
-                for card in incoming:
-                    old = merged.get(card["id"])
-                    if old is None or card["saved"] >= old["saved"]:
-                        if old:
-                            card = {**card, "context": card["context"] or old["context"], "book": card["book"] or old["book"]}
-                        merged[card["id"]] = card
-                ordered = sorted(merged.values(), key=lambda card: (-card["saved"], card["id"]))[:MAX_CARDS]
-                added = sum(card["id"] not in self.cards for card in ordered)
-                if list(self.cards.values()) != ordered:
-                    await asyncio.to_thread(store_workspace, self.path, {"version": 1, "cards": ordered})
-                    self.cards = {card["id"]: card for card in ordered}
-                    self.revision += 1
-                self.status = (f"Импортировано новых слов: {added}. Всего: {len(self.cards)}."
-                               if incoming else "В базе пока нет английских слов Vocabulary Builder.")
-                if fingerprint is not None:
-                    self.fingerprint = fingerprint
+                if not incoming:
+                    self.status = "В базе Vocabulary Builder пока нет английских или испанских слов."
+                    return
+                if preview:
+                    token = secrets.token_urlsafe(16)
+                    self.pending = (token, time.monotonic() + 1800, {card["id"]: card for card in incoming})
+                    return {"previewId": token, "cards": [
+                        {**card, "annotation": self.cards.get(card["id"], {}).get("annotation", ""),
+                         "existing": card["id"] in self.cards and merge_card(self.cards[card["id"]], card) == self.cards[card["id"]]}
+                        for card in incoming]}
+                await self.commit(incoming)
             except (OSError, sqlite3.Error, ValueError, subprocess.SubprocessError):
                 self.status = "Не удалось прочитать базу Kindle. Проверьте подключение или выберите другую копию."
 
-    async def watch(self):
-        while True:
-            await self.import_cards(quiet=True)
-            await asyncio.sleep(15)
+    async def commit(self, incoming):
+        merged = dict(self.cards)
+        for card in incoming:
+            merged[card["id"]] = merge_card(merged.get(card["id"]), card)
+        added = sum(card["id"] not in self.cards for card in incoming)
+        await self.write_cards(merged)
+        self.status = f"Сохранено новых слов: {added}. Всего: {len(self.cards)}."
 
+    async def write_cards(self, cards):
+        ordered = sorted(cards.values(), key=lambda card: (-card["saved"], card["id"]))[:MAX_CARDS]
+        if list(self.cards.values()) != ordered:
+            await asyncio.to_thread(store_workspace, self.path, {"version": 1, "cards": ordered})
+            self.cards = {card["id"]: card for card in ordered}
+            self.revision += 1
 
-class KindleTransfer:
-    def __init__(self, network_addresses, local_peer):
-        self.progress = None
-        self.network_addresses = network_addresses
-        self.local_peer = local_peer
-        self.runner = None
-        self.listeners = {}
-        self.token = ""
-        self.payload = b""
-        self.cards = ()
-        self.expires = 0
-        self.expiry_task = None
-        self.lock = asyncio.Lock()
-
-    async def start(self, snapshot, count, progress=None):
-        payload = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        if len(payload) > MAX_TRANSFER:
-            raise web.HTTPBadRequest(text="Список слишком большой для передачи.")
+    async def save_preview(self, token, selection):
         async with self.lock:
-            await self.close()
-            self.token = secrets.token_urlsafe(24)
-            self.progress = ProgressExchange(progress) if progress is not None else None
-            self.payload = payload
-            self.cards = tuple((card_checksum(card), card) for card in snapshot["cards"])
-            self.expires = time.monotonic() + TRANSFER_LIFETIME
-            app = web.Application(client_max_size=MAX_PROGRESS + 29 if self.progress else MAX_KNOWN,
-                                  middlewares=[self.local_only])
-            app.add_routes([
-                web.get("/kindle/receive", self.receiver),
-                web.get("/kindle/receive.js", self.receiver),
-                web.get("/kindle/receive.css", self.receiver),
-                web.get("/kindle/deck", self.send_deck),
-                web.post("/kindle/deck", self.send_deck),
-                web.post("/kindle/sync", self.sync_progress),
-            ])
-            self.runner = web.AppRunner(app, access_log=None, shutdown_timeout=2)
-            await self.runner.setup()
-            for address in self.network_addresses():
-                site = web.TCPSite(self.runner, address, 0)
-                previous = set(self.runner.addresses)
-                try:
-                    await site.start()
-                except OSError:
-                    continue
-                ip, port = (set(self.runner.addresses) - previous).pop()[:2]
-                host = f"{ip}:{port}"
-                endpoint = "sync" if self.progress else "receive"
-                self.listeners[host] = f"http://{host}/kindle/{endpoint}#{self.token}"
-            if not self.listeners:
-                await self.close()
-                raise web.HTTPServiceUnavailable(text="Не найден локальный адрес. Подключите ПК к домашней сети.")
-            self.expiry_task = asyncio.create_task(self.expire())
-            return {"links": list(self.listeners.values()), "seconds": TRANSFER_LIFETIME, "count": count}
+            pending = self.pending
+            if not isinstance(token, str) or not pending or pending[0] != token or time.monotonic() >= pending[1]:
+                raise web.HTTPGone(text="Предпросмотр устарел. Откройте список заново.")
+            if not isinstance(selection, list) or not 1 <= len(selection) <= MAX_CARDS:
+                raise web.HTTPBadRequest(text="Выберите слова для сохранения.")
+            incoming = {}
+            for entry in selection:
+                if (not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or
+                        entry["id"] not in pending[2] or not isinstance(entry.get("annotation"), str) or
+                        len(entry["annotation"]) > 800):
+                    raise web.HTTPBadRequest(text="Не удалось прочитать выбранные слова.")
+                card = pending[2][entry["id"]]
+                note = entry["annotation"].strip()
+                incoming[card["id"]] = {**card, "annotation": note} if note or "annotation" in self.cards.get(card["id"], {}) else card
+            await self.commit(list(incoming.values()))
+            self.pending = None
 
-    async def expire(self):
-        await asyncio.sleep(TRANSFER_LIFETIME)
+    async def remove(self, word_id):
         async with self.lock:
-            self.expiry_task = None
-            await self.close()
-
-    async def stop(self):
-        async with self.lock:
-            await self.close()
-
-    async def close(self):
-        if self.expiry_task is not None:
-            self.expiry_task.cancel()
-            self.expiry_task = None
-        self.token = ""
-        self.progress = None
-        self.payload = b""
-        self.cards = ()
-        self.listeners.clear()
-        if self.runner is not None:
-            runner, self.runner = self.runner, None
-            await runner.cleanup()
-
-    @web.middleware
-    async def local_only(self, request, handler):
-        if request.host not in self.listeners or not self.local_peer(request.remote):
-            raise web.HTTPForbidden()
-        response = await handler(request)
-        response.headers.update({
-            "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
-            "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-        })
-        return response
-
-    async def receiver(self, request):
-        suffix = request.path.rsplit(".", 1)[-1]
-        name = "receive." + (suffix if suffix in ("js", "css") else "html")
-        return web.FileResponse(WEB / name)
-
-    async def send_deck(self, request):
-        code = request.headers.get("Authorization", "").encode()
-        if self.progress or not self.token or time.monotonic() >= self.expires or not hmac.compare_digest(code, f"Bearer {self.token}".encode()):
-            raise web.HTTPUnauthorized()
-        if request.method != "POST":
-            return web.Response(body=self.payload, content_type="application/json")
-        token, cards = self.token, self.cards
-        try:
-            data = await request.json()
-        except (ValueError, UnicodeError):
-            raise web.HTTPBadRequest() from None
-        known = data.get("known") if isinstance(data, dict) else None
-        if (not isinstance(known, list) or len(known) > MAX_CARDS
-                or any(not isinstance(value, str) or not CHECKSUM.fullmatch(value) for value in known)):
-            raise web.HTTPBadRequest()
-        if token != self.token or time.monotonic() >= self.expires:
-            raise web.HTTPUnauthorized()
-        fingerprints = set(known)
-        changed = [card for signature, card in cards if signature not in fingerprints]
-        payload = json.dumps({"version": 1, "cards": changed, "total": len(cards)},
-                             ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        return web.Response(body=payload, content_type="application/json")
-
-    async def sync_progress(self, request):
-        exchange, token = self.progress, self.token
-        if not exchange or not token or time.monotonic() >= self.expires:
-            raise web.HTTPUnauthorized()
-        reply = await exchange.receive(request, token)
-        if exchange is not self.progress or time.monotonic() >= self.expires:
-            raise web.HTTPUnauthorized()
-        return web.Response(body=reply, content_type="application/octet-stream")
-
-    def qr(self, index):
-        if not self.token or time.monotonic() >= self.expires or not 0 <= index < len(self.listeners):
-            raise web.HTTPNotFound()
-        result = io.BytesIO()
-        image = qrcode.make(list(self.listeners.values())[index], box_size=5, image_factory=PyPNGImage)
-        image.save(result)
-        return web.Response(body=result.getvalue(), content_type="image/png")
+            if not isinstance(word_id, str) or word_id not in self.cards:
+                return
+            await self.write_cards({key: card for key, card in self.cards.items() if key != word_id})
+            self.status = f"Слово удалено. Всего: {len(self.cards)}."

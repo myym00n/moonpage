@@ -1,9 +1,11 @@
 # Security and privacy
 
-Moonpage works without an account or telemetry. The app stores documents, Kindle cards, notebook annotations and study progress on your devices. It opens Cambridge Dictionary in your regular browser only when you choose the external lookup action. Android uses an installed offline English voice when available.
+Moonpage has no account, analytics or cloud storage. Kindle imports, notes, custom dictionaries and study progress are stored locally. Android uses the installed offline voice when available. External dictionary links open in your browser when you choose them and pass the looked-up word to the dictionary provider.
 
-The desktop browser connects over loopback. The PDF connection accepts phones on a local IPv4 network when enabled. QR pairing verifies possession of a short-lived secret. A remembered Android client proves it still holds the paired secret after reconnecting. The desktop can revoke this pairing. The HTTP stream itself is unencrypted, including document previews and ink. Kindle vocabulary QR transfers also use HTTP. Use a trusted private network and keep the QR codes private. Local PDFs remain writable when you choose to save them in place.
+On Windows the browser interface listens on loopback. A per-launch random key opens the browser session. The server checks the request host and the origin of write requests. USB import reads Kindle files or copies them to a temporary directory for parsing.
 
-Progress exchange runs on a separate temporary listener. Both directions use AES-256-GCM and a fresh nonce. The key is derived from the QR capability and expires with the transfer. Scan it only from your own desktop. Kindle files are copied or opened read-only. You can grant USB access and choose specific files through Android. The camera permission is used while the QR scanner is open.
+Showing a Kindle QR code starts a temporary local IPv4 listener. It closes when you stop sharing, quit Moonpage or the code expires after ten minutes. An AES-256-GCM key is derived from the random secret in the QR code. Both the card data and the fingerprints used to skip duplicates are encrypted and authenticated. Network addresses, timing and packet sizes remain visible. Anyone with the QR or its complete link can request the offered Kindle cards until it expires. Share it on a trusted network and scan it inside Moonpage. The clipboard retains a manually copied transfer link until replaced or cleared.
 
-To report a vulnerability without posting samples, account details or QR tokens publicly, use the repository's [private vulnerability reporting form](../../security/advisories/new).
+Android asks for camera access for QR scanning and USB access for the selected Kindle. The application stores its data in its own sandbox. Local exports are written to the file you choose.
+
+Report vulnerabilities privately through [GitHub](../../security/advisories/new). Keep personal samples and transfer links out of public issues.

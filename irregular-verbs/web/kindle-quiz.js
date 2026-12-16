@@ -3,7 +3,7 @@
 
   const normalize = value => String(value ?? "").normalize("NFKC").toLowerCase()
     .replace(/ё/g, "е").replace(/\u0301/g, "").replace(/[’‘]/g, "'").replace(/[‐‑–]/g, "-")
-    .replace(/^[\s"'«»(]+|[\s"'«».,!?;:)]+$/g, "").replace(/\s+/g, " ");
+    .replace(/^[\s"'«»(¿¡]+|[\s"'«».,!?;:)]+$/g, "").replace(/\s+/g, " ");
   const simplify = value => normalize(value).replace(/ *\[[^\]]+\] */g, " ").replace(/ *\([^)]*\) */g, " ").replace(/\s+/g, " ").trim();
   const splitMeanings = value => value.split(/[,;\n]+/).map(simplify).filter(Boolean);
 
@@ -56,7 +56,7 @@
     return result;
   }
 
-  function parseDictionary(content) {
+  function parseDictionary(content, language = "en") {
     const text = content.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
     const line = text.split("\n").find(value => value.trim() && !value.startsWith("#")) || "";
     let quoted = false, delimiter = ",";
@@ -70,13 +70,13 @@
       if (/^(english|word|en|английский)$/i.test(head) && /^(russian|ru|русский|перевод)$/i.test(meaning)) continue;
       if (head.length > 100 || meaning.length > 500 || note.length > 300 || ipa.length > 100) continue;
       const id = normalize(head);
-      if (!/^[a-z][a-z0-9' .-]*$/i.test(id)) continue;
+      if (!(language === "es" ? /^[a-záéíóúüñ][a-záéíóúüñ0-9' .-]*$/i : /^[a-z][a-z0-9' .-]*$/i).test(id)) continue;
       const senses = entries.get(id) || [];
       const row = ["", ipa.replace(/^\/|\/$/g, ""), note, meaning];
       if (!senses.some(sense => sense[3] === meaning)) senses.push(row);
       entries.set(id, senses);
     }
-    if (!entries.size) throw new Error("В файле нужны английское слово и русский перевод. Формат TSV или CSV, кодировка UTF-8.");
+    if (!entries.size) throw new Error(`В файле нужны ${language === "es" ? "испанское" : "английское"} слово и русский перевод. Формат TSV или CSV, кодировка UTF-8.`);
     if (entries.size > 20000) throw new Error("В одном файле можно загрузить до 20 000 слов.");
     return [...entries].map(([id, senses]) => ({ id, senses }));
   }

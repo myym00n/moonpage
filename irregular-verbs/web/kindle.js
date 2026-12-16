@@ -4,13 +4,20 @@ const $ = id => document.getElementById(id);
 const bridge = window.VerbAndroid;
 const desktop = location.pathname.startsWith("/learn/");
 const study = window.KindleStudy;
-const dictionary = window.KindleDictionary;
+const dictionaries = window.KindleDictionary;
 const quiz = window.KindleQuiz;
 const meanings = new Map(VERB_BANK.map(verb => [verb.id, verb.meaning]));
+const languageOf = id => id.startsWith("es:") ? "es" : "en";
+const bareId = id => languageOf(id) === "es" ? id.slice(3) : id;
+const profileId = (word, language = profile) => language === "es" ? `es:${word}` : word;
+const verbMeaning = card => languageOf(card.id) === "en" ? meanings.get(card.stem.toLowerCase()) : undefined;
+let profile = "en";
+try { if (localStorage.getItem("moonpage.kindleLanguage") === "es") profile = "es"; } catch {}
+let dictionary = dictionaries.forLanguage(profile);
 const database = new Promise((resolve, reject) => {
-  const request = indexedDB.open("listpad-kindle", 2);
+  const request = indexedDB.open("listpad-kindle", 3);
   request.onupgradeneeded = () => {
-    for (const store of ["cards", "progress", "custom"]) {
+    for (const store of ["cards", "progress", "custom", "categories"]) {
       if (!request.result.objectStoreNames.contains(store)) request.result.createObjectStore(store, { keyPath: "id" });
     }
   };
@@ -19,14 +26,23 @@ const database = new Promise((resolve, reject) => {
 });
 const filters = { all: "Все карточки", new: "Новые", learning: "В работе", learned: "Изученные", mistakes: "С ошибками" };
 const gradeButtons = [...document.querySelectorAll("[data-grade]")];
+const swipe = CardSwipe.bind($("ratings"));
+let allCards = [];
 let cards = new Map();
+let sourceOptions = new Map();
+let disabledSources = new Set();
 let progress = new Map();
 let custom = new Map();
+let ownWords = new Map();
+let manualRevision = 0;
+let manualTimer;
+let manualAuto = new Map();
 let filter = "all";
 let limit = 60;
 let view = "library";
 let current;
 let backView = "library";
+let sessionOrigin = "library";
 let studySession;
 let resultCards = [];
 let currentEntry;
@@ -49,18 +65,27 @@ async function transaction(stores, mode, action) {
 }
 
 async function load() {
-  const [all, reviewed, own] = await transaction(["cards", "progress", "custom"], "readonly", tx =>
-    [tx.objectStore("cards").getAll(), tx.objectStore("progress").getAll(), tx.objectStore("custom").getAll()]);
-  cards = new Map(all.result.map(card => [card.id, card]));
+  const [all, reviewed, own, categories] = await transaction(["cards", "progress", "custom", "categories"], "readonly", tx =>
+    ["cards", "progress", "custom", "categories"].map(name => tx.objectStore(name).getAll()));
+  const legacy = all.result.filter(card => {
+    if (card.source && card.source !== "kindle") return false;
+    const clean = cleanImported(card);
+    return ["id", "stem", "word", "book"].some(key => clean[key] !== card[key]);
+  });
+  if (legacy.length) {
+    await migrateCopies(legacy, all.result, reviewed.result);
+    return load();
+  }
+  allCards = all.result;
+  cards = new Map(allCards.filter(card => languageOf(card.id) === profile).map(card => [card.id, card]));
   progress = new Map(reviewed.result.map(item => [item.id, item]));
   custom = new Map(own.result.map(item => [item.id, item.senses]));
-  const previous = $("findBook").value;
-  const books = [...new Set(all.result.map(card => card.book).filter(Boolean))].sort();
-  const options = [new Option("Все источники", ""), new Option("Kindle", "kindle"), new Option("Офлайн-словарь", "dictionary"),
-    ...books.map(book => new Option(book, `book:${book}`))];
-  $("findBook").replaceChildren(...options);
-  if (options.some(option => option.value === previous)) $("findBook").value = previous;
+  ownWords = new Map(own.result.filter(item => item.manual).map(item => [item.id, item]));
+  loadCategories(categories.result);
+  paintSources();
   paintLibrary();
+  paintManualWords();
+  if (view === "categoryView") paintCategories();
 }
 
 function showNotice(message) {
@@ -70,11 +95,20 @@ function showNotice(message) {
 
 function show(viewName) {
   view = viewName;
-  for (const id of ["library", "dictionaryView", "card", "sessionDone"]) $(id).hidden = id !== viewName;
+  for (const id of ["library", "dictionaryView", "manualView", "categoryView", "sentencesView", "card", "sessionDone"]) $(id).hidden = id !== viewName;
+  document.querySelector(".kindle-shell").classList.toggle("kindle-studying", viewName === "card");
   $("kindleNav").hidden = viewName === "card" || viewName === "sessionDone";
+  $("profileControl").hidden = $("kindleNav").hidden;
+  $("kindleHeader").hidden = viewName === "card";
   $("libraryTab").setAttribute("aria-current", viewName === "library" ? "page" : "false");
   $("dictionaryTab").setAttribute("aria-current", viewName === "dictionaryView" ? "page" : "false");
+  $("manualTab").setAttribute("aria-current", viewName === "manualView" ? "page" : "false");
+  $("categoriesTab").setAttribute("aria-current", viewName === "categoryView" ? "page" : "false");
+  $("sentencesTab").setAttribute("aria-current", viewName === "sentencesView" ? "page" : "false");
+  if (viewName !== "manualView") manualRevision++;
   if (viewName === "library") paintLibrary();
+  if (viewName === "categoryView") paintCategories();
+  if (viewName === "sentencesView") renderSentenceJournal();
   window.scrollTo(0, 0);
 }
 
@@ -84,20 +118,84 @@ function checkedCard(row) {
       || !row.id || !row.stem || !Number.isSafeInteger(row.saved) || row.saved < 0) {
     throw new Error("Список слов пришёл в неизвестном формате.");
   }
-  return { id: row.id, stem: row.stem, word: row.word, context: row.context, book: row.book, saved: row.saved };
+  const books = Array.isArray(row.books) ? row.books.filter(book => typeof book === "string" && book.length <= 360).slice(0, 16) : [];
+  const annotation = typeof row.annotation === "string" ? row.annotation.slice(0, 800) : "";
+  return { id: row.id, stem: row.stem, word: row.word, context: row.context, book: row.book, saved: row.saved,
+    ...(books.length ? { books } : {}), ...(annotation ? { annotation } : {}) };
 }
 
 async function checksum(card) {
   const fields = [card.id, card.word, card.stem, card.context, card.book, card.saved];
+  if (card.books?.length || card.annotation) fields.push(card.books || [], card.annotation || "");
   const bytes = new TextEncoder().encode(JSON.stringify(fields));
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
 async function transferManifest() {
-  const received = [...cards.values()].filter(card => card.source !== "dictionary").sort((a, b) => b.saved - a.saved);
-  const known = await Promise.all(received.slice(0, 4000).map(checksum));
-  return JSON.stringify({ known });
+  const received = allCards.filter(card => !card.source || card.source === "kindle").sort((a, b) => b.saved - a.saved);
+  const known = await Promise.all(received.slice(0, 4000).map(card => card.importHash || checksum(card)));
+  return JSON.stringify({ known, languages: ["en", "es"] });
+}
+
+const stripCopy = text => text.replace(/(?:\s*\(\d{1,3}\))+\s*$/u, "").trim();
+const booksOf = card => [...new Set([card.book, ...(card.books || [])].map(book => stripCopy(book || "")).filter(Boolean))].slice(0, 16);
+
+function cleanImported(card) {
+  const stem = stripCopy(card.stem) || card.stem;
+  const baseId = stripCopy(bareId(card.id));
+  const id = profileId(baseId || stem.normalize("NFKC").toLowerCase(), languageOf(card.id));
+  const books = booksOf(card);
+  const result = { ...card, id, stem, word: stripCopy(card.word) || stem, book: stripCopy(card.book) || books[0] || "" };
+  if (books.length > 1) result.books = books;
+  else delete result.books;
+  return result;
+}
+
+function mergeImported(previous, card) {
+  if (!previous) return card;
+  const local = previous.source === "manual" || previous.source === "dictionary";
+  const [latest, other] = local || card.saved >= previous.saved ? [card, previous] : [previous, card];
+  const result = { ...latest, context: latest.context || other.context, book: latest.book || other.book };
+  const books = [...new Set([...booksOf(result), ...booksOf(other)])].slice(0, 16);
+  if (books.length > 1) result.books = books;
+  result.annotation = card.annotation ?? previous.annotation ?? "";
+  if (card.importHash) result.importHash = card.importHash;
+  if (previous.addedAt || card.addedAt) result.addedAt = Math.min(previous.addedAt || Infinity, card.addedAt || Infinity);
+  if (previous.categoryIds || card.categoryIds) result.categoryIds = [...new Set([...(previous.categoryIds || []), ...(card.categoryIds || [])])];
+  if (previous.editedAnnotation != null) result.editedAnnotation = previous.editedAnnotation;
+  if (previous.editedContext != null) result.editedContext = previous.editedContext;
+  return result;
+}
+
+async function migrateCopies(legacy, all, reviewed) {
+  const existing = new Map(all.map(card => [card.id, card]));
+  const results = new Map(reviewed.map(item => [item.id, item]));
+  await transaction(["cards", "progress"], "readwrite", tx => {
+    const bank = tx.objectStore("cards"), history = tx.objectStore("progress");
+    const changed = new Set();
+    for (const original of legacy) {
+      const card = cleanImported(original);
+      if (card.id === original.id) { existing.set(card.id, card); changed.add(card.id); }
+    }
+    for (const original of legacy) {
+      const card = cleanImported(original);
+      if (card.id === original.id) continue;
+      const merged = mergeImported(existing.get(card.id), card);
+      existing.set(card.id, merged);
+      changed.add(card.id);
+      bank.delete(original.id);
+      const old = results.get(original.id);
+      if (!old) continue;
+      const saved = results.get(card.id);
+      const recent = !saved || (old.updated || old.last || 0) > (saved.updated || saved.last || 0) ? old : saved;
+      const record = { ...recent, id: card.id, note: recent.note || old.note || saved?.note || "" };
+      results.set(card.id, record);
+      history.put(record);
+      history.delete(original.id);
+    }
+    for (const id of changed) bank.put(existing.get(id));
+  });
 }
 
 function putCards(incoming, fromKindle) {
@@ -109,11 +207,12 @@ function putCards(incoming, fromKindle) {
       const request = store.get(card.id);
       request.onsuccess = () => {
         const previous = request.result;
-        if (!previous) { added++; store.put(card); return; }
+        if (!previous) { added++; store.put({ ...card, addedAt: Date.now() }); return; }
         if (!fromKindle) return;
-        if (previous.source === "dictionary" || card.saved >= previous.saved) {
+        const merged = mergeImported(previous, card);
+        if (JSON.stringify(merged) !== JSON.stringify(previous)) {
           updated++;
-          store.put(card);
+          store.put(merged);
         }
       };
     }
@@ -124,11 +223,29 @@ async function importDeck(payload) {
   if (payload?.version !== 1 || !Array.isArray(payload.cards) || payload.cards.length > 4000) {
     throw new Error("Список слов пришёл в неизвестном формате.");
   }
-  const { added, updated } = await putCards(payload.cards.map(checkedCard), true);
+  await ready;
+  const incoming = new Map();
+  for (const raw of payload.cards.map(checkedCard)) {
+    const card = cleanImported(raw);
+    card.importHash = await checksum(raw);
+    incoming.set(card.id, mergeImported(incoming.get(card.id), card));
+  }
+  if (!incoming.size) { showNotice("Новых слов для импорта нет."); return; }
+  const existing = new Map(allCards.map(card => [card.id, card]));
+  const selection = await KindleImportPreview.choose([...incoming.values()].map(card => {
+    const old = existing.get(card.id);
+    return { id: card.id, title: card.stem, context: card.context, meta: booksOf(card).join(" · "),
+      note: old?.annotation || card.annotation, selected: !old || card.importHash !== old.importHash };
+  }), { heading: "Предпросмотр слов Kindle", unit: "слов", noteLimit: 800 });
+  if (!selection) { showNotice("Импорт отменён."); return; }
+  const received = selection.map(({ id, annotation }) => ({ ...incoming.get(id), annotation }));
+  const { added, updated } = await putCards(received, true);
   await load();
   $("importPanel").open = false;
   $("importLink").value = "";
-  showNotice(added || updated ? `Новых слов: ${added} · Обновлено: ${updated}` : "Все слова уже на телефоне.");
+  const other = received.some(card => languageOf(card.id) !== profile);
+  showNotice((added || updated ? `Новых слов: ${added} · Обновлено: ${updated}.` : "Все слова уже в приложении.") +
+    (other ? " Слова другого языка доступны в его профиле." : ""));
 }
 
 async function beginImport() {
@@ -172,15 +289,61 @@ window.kindleReceive = async error => {
   }
 };
 
-function filtered() {
+function sourcesOf(card) {
+  const books = booksOf(card);
+  const sources = books.length ? books.map(book => `book:${book}`) : [card.source || "kindle"];
+  if (ownWords.has(card.id) && !sources.includes("manual")) sources.push("manual");
+  return sources;
+}
+
+function paintSources() {
+  const labels = { kindle: "Kindle · без названия книги", dictionary: "Офлайн-словарь", manual: "Свои слова" };
+  sourceOptions = new Map();
+  for (const card of cards.values()) {
+    for (const source of sourcesOf(card)) sourceOptions.set(source, labels[source] || source.slice(5));
+  }
+  const ordered = [...sourceOptions].sort((a, b) => a[1].localeCompare(b[1], "ru"));
+  $("sources").replaceChildren(...ordered.map(([key, title]) => {
+    const label = document.createElement("label");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = !disabledSources.has(key);
+    checkbox.onchange = () => {
+      if (checkbox.checked) disabledSources.delete(key);
+      else disabledSources.add(key);
+      saveSources();
+    };
+    label.append(checkbox, title);
+    return label;
+  }));
+}
+
+function saveSources() {
+  try { localStorage.setItem(`moonpage.kindleSources.${profile}`, JSON.stringify([...disabledSources])); } catch {}
+  limit = 60;
+  paintLibrary();
+}
+
+function enabledCards() {
+  return [...cards.values()].filter(card => sourcesOf(card).some(source => !disabledSources.has(source)));
+}
+
+function filtered(pool = cards.values()) {
   const query = $("findWord").value.trim().toLowerCase();
-  const source = $("findBook").value;
-  return [...cards.values()].filter(card => {
+  const from = $("bankDateFrom").value;
+  const through = $("bankDateTo").value;
+  const selection = $("bankCategory").value;
+  return [...pool].filter(card => {
     const item = progress.get(card.id);
-    const category = filter === "all" || (filter === "mistakes" ? study.mistake(item) && !item?.known : filter === study.stage(item));
-    const matchesSource = !source || source === (card.source || "kindle") || source === `book:${card.book}`;
-    return category && matchesSource && `${card.stem} ${card.word} ${card.context} ${item?.note ?? ""}`.toLowerCase().includes(query);
-  });
+    const level = filter === "all" || (filter === "mistakes" ? study.mistake(item) && !item?.known : filter === study.stage(item));
+    if (!level || !matchesBankCategory(card, selection)) return false;
+    if (from || through) {
+      const time = dateAdded(card);
+      const day = time && study.localDay(time).split("-").map((part, index) => index ? part.padStart(2, "0") : part).join("-");
+      if (!day || (from && day < from) || (through && day > through)) return false;
+    }
+    return bankSearchText(card).includes(query);
+  }).sort(compareBankCards);
 }
 
 function wordRow(card, subtitle, kind) {
@@ -188,7 +351,7 @@ function wordRow(card, subtitle, kind) {
   row.className = "word-row kindle-word";
   row.dataset[kind] = card.id;
   const word = document.createElement("strong");
-  word.lang = "en";
+  word.lang = languageOf(card.id);
   word.textContent = card.stem;
   const detail = document.createElement("small");
   detail.textContent = subtitle;
@@ -201,17 +364,21 @@ function paintLibrary() {
   const today = study.localDay(now);
   const counts = { new: 0, learning: 0, learned: 0, mistakes: 0 };
   let reviewed = 0;
-  for (const card of cards.values()) {
+  const enabled = enabledCards();
+  for (const card of enabled) {
     const item = progress.get(card.id);
     counts[study.stage(item)]++;
     if (study.mistake(item) && !item?.known) counts.mistakes++;
     if (item?.last && study.localDay(item.last) === today) reviewed++;
   }
   for (const [label, count] of Object.entries(counts)) $(`${label}Count`).textContent = count;
-  $("learnedProgress").max = cards.size || 1;
+  $("learnedProgress").max = enabled.length || 1;
   $("learnedProgress").value = counts.learned;
-  $("todayStats").textContent = `Готово: ${study.pick(cards.values(), progress, now).length} · Сегодня: ${reviewed}`;
-  $("review").disabled = !study.pick(cards.values(), progress, now).length;
+  const due = study.pick(enabled, progress, now).length;
+  $("todayStats").textContent = `Готово: ${due} · Сегодня: ${reviewed}`;
+  $("review").disabled = !due;
+  const sources = [...sourceOptions.keys()].filter(key => !disabledSources.has(key)).length;
+  $("sourceCount").textContent = `${sources} из ${sourceOptions.size}`;
   $("emptyLibrary").hidden = !!cards.size;
   $("collection").hidden = !cards.size;
   $("collectionTitle").textContent = filters[filter];
@@ -224,20 +391,119 @@ function paintLibrary() {
   $("practiceErrors").hidden = filter !== "mistakes" || !visible.length;
   $("practiceNew").hidden = filter !== "new" || !visible.length;
   $("moreWords").hidden = visible.length <= limit;
-  $("kindleWords").replaceChildren(...visible.slice(0, limit).map(card => {
-    const item = progress.get(card.id);
-    return wordRow(card, item?.note || card.book || (card.source === "dictionary" ? "Офлайн-словарь" : ""), "word");
-  }));
+  $("kindleWords").replaceChildren(...visible.slice(0, limit).map(bankRow));
 }
 
-function localCard(word) {
-  return { id: word, stem: word, word, context: "", book: "", saved: 0, source: "dictionary" };
+function localCard(word, language = profile) {
+  return { id: profileId(word, language), stem: word, word, context: "", book: "", saved: 0, source: "dictionary" };
+}
+
+const manualFields = ["manualMeaning", "manualIpa", "manualGloss"];
+
+function paintManualWords() {
+  const rows = [...ownWords].filter(([id]) => languageOf(id) === profile)
+    .sort(([a], [b]) => bareId(a).localeCompare(bareId(b), profile));
+  $("manualWords").replaceChildren(...rows.map(([id, entry]) =>
+    wordRow(cards.get(id) || localCard(bareId(id)), entry.manualSense?.[3] || "", "manualWord")));
+}
+
+function editManualWord(entry) {
+  clearTimeout(manualTimer);
+  manualRevision++;
+  manualAuto = new Map();
+  $("manualForm").reset();
+  $("manualStatus").textContent = "";
+  if (!entry) return;
+  $("manualWord").value = bareId(entry.id);
+  const [, ipa, gloss, meaning] = entry.manualSense;
+  $("manualMeaning").value = meaning;
+  $("manualIpa").value = ipa;
+  $("manualGloss").value = gloss;
+  $("manualExample").value = entry.manualExample || "";
+}
+
+async function suggestManualWord(explicit = false) {
+  const revision = ++manualRevision;
+  const language = profile;
+  const word = dictionary.normalize($("manualWord").value);
+  if (!word) return;
+  try {
+    const entry = await lookup(localCard(word, language));
+    if (revision !== manualRevision || view !== "manualView" || language !== profile) return;
+    if (!entry?.senses.length) {
+      $("manualStatus").textContent = "В словаре этого слова нет. Можно вписать свой перевод.";
+      return;
+    }
+    const [part, ipa, gloss, meaning] = entry.senses[0];
+    const details = [dictionaries.parts[part] || part, gloss].filter(Boolean).join(" · ");
+    const values = [meaning, ipa, details];
+    let updated = false;
+    manualFields.forEach((id, index) => {
+      const field = $(id);
+      if (field.value.trim() && field.value !== manualAuto.get(id)) return;
+      const value = values[index].slice(0, field.maxLength);
+      if (value) updated = true;
+      field.value = value;
+      manualAuto.set(id, value);
+    });
+    $("manualStatus").textContent = updated ? "Данные из словаря можно отредактировать."
+      : explicit ? "Слово найдено. Ваши заполненные поля сохранены." : "";
+  } catch {
+    if (revision === manualRevision) $("manualStatus").textContent = "Словарь не открылся. Перевод можно вписать вручную.";
+  }
+}
+
+async function saveManualWord() {
+  clearTimeout(manualTimer);
+  const revision = ++manualRevision;
+  const language = profile;
+  const word = dictionary.normalize($("manualWord").value);
+  const meaning = $("manualMeaning").value.trim();
+  if (!/^\p{L}[\p{L}\p{M}\p{N}\p{P} ]{0,99}$/u.test(word) || !meaning) {
+    $("manualStatus").textContent = "Введите слово и его перевод.";
+    return;
+  }
+  const candidate = localCard(word, language);
+  const ipa = $("manualIpa").value.trim().replace(/^\/|\/$/g, "");
+  const sense = ["", ipa, $("manualGloss").value.trim(), meaning];
+  const example = $("manualExample").value.trim();
+  $("manualSave").disabled = true;
+  try {
+    await transaction(["cards", "custom"], "readwrite", tx => {
+      const customStore = tx.objectStore("custom");
+      const savedEntry = customStore.get(candidate.id);
+      savedEntry.onsuccess = () => {
+        const previous = savedEntry.result;
+        const other = (previous?.senses || []).filter(item =>
+          item[3] !== meaning && item[3] !== previous?.manualSense?.[3]);
+        customStore.put({ id: candidate.id, manual: true, manualSense: sense, manualExample: example, senses: [sense, ...other] });
+      };
+      const cardStore = tx.objectStore("cards");
+      const savedCard = cardStore.get(candidate.id);
+      savedCard.onsuccess = () => {
+        const previous = savedCard.result;
+        if (!previous || previous.source === "manual" || previous.source === "dictionary") {
+          cardStore.put({ ...candidate, ...previous, source: "manual", context: example,
+            ...(previous ? {} : { addedAt: Date.now() }) });
+        }
+      };
+    });
+    await load();
+    if (revision === manualRevision) {
+      editManualWord();
+      $("manualStatus").textContent = "Слово сохранено. Оно уже в карточках.";
+    }
+  } catch {
+    if (revision === manualRevision) $("manualStatus").textContent = "Слово не сохранилось. Попробуйте ещё раз.";
+  } finally { $("manualSave").disabled = false; }
 }
 
 async function lookup(card) {
-  const key = dictionary.normalize(card.stem);
-  const own = custom.get(key);
-  const builtIn = await dictionary.lookup(card.stem, card.word, VERB_BANK).catch(() => undefined);
+  const language = languageOf(card.id);
+  const lexicon = dictionaries.forLanguage(language);
+  const key = lexicon.normalize(card.stem);
+  const own = custom.get(profileId(key, language));
+  const builtIn = await lexicon.lookup(card.stem, card.word, language === "en" ? VERB_BANK : []).catch(() => undefined);
   if (own) {
     const translations = new Set(own.map(sense => sense[3]));
     return { word: key, senses: [...own, ...(builtIn?.senses || []).filter(sense => !translations.has(sense[3]))] };
@@ -255,8 +521,8 @@ async function renderDictionary() {
       : topic ? (await Promise.all(topic.words.map(dictionary.exact))).filter(Boolean) : [];
     if (query) {
       const start = dictionary.normalize(query);
-      const own = [...custom].filter(([word]) => word.startsWith(start)).slice(0, 30)
-        .map(([word, senses]) => ({ word, senses }));
+      const own = [...custom].filter(([id]) => languageOf(id) === profile && bareId(id).startsWith(start)).slice(0, 30)
+        .map(([id, senses]) => ({ word: bareId(id), senses }));
       const matches = new Set(own.map(entry => entry.word));
       results = [...own, ...results.filter(entry => !matches.has(entry.word))].slice(0, 30);
     }
@@ -265,7 +531,7 @@ async function renderDictionary() {
       : query ? "Слово не найдено. Попробуйте начальную форму." : "Найдите слово или выберите подборку.";
     $("dictionaryWords").replaceChildren(...results.map(entry => {
       const row = wordRow(localCard(entry.word), entry.senses[0][3], "definition");
-      if (cards.has(entry.word)) {
+      if (cards.has(profileId(entry.word))) {
         const label = document.createElement("span");
         label.className = "tag";
         label.textContent = "В карточках";
@@ -278,9 +544,9 @@ async function renderDictionary() {
   }
 }
 
-async function addDictionaryWords(words) {
+async function addDictionaryWords(words, language = profile) {
   try {
-    const { added } = await putCards(words.map(localCard), false);
+    const { added } = await putCards(words.map(word => localCard(word, language)), false);
     await load();
     showNotice(added ? `Добавлено карточек: ${added}.` : "Эти слова уже в карточках.");
   } catch {
@@ -290,17 +556,24 @@ async function addDictionaryWords(words) {
 
 async function importDictionary(file) {
   if (!file) return;
+  const language = profile;
   try {
     if (file.size > 4_000_000) throw new Error("Словарь должен занимать до 4 МБ.");
-    const entries = quiz.parseDictionary(await file.text());
+    const entries = quiz.parseDictionary(await file.text(), language);
     await transaction(["custom"], "readwrite", tx => {
       const store = tx.objectStore("custom");
       for (const entry of entries) {
-        const request = store.get(entry.id);
+        const id = profileId(entry.id, language);
+        const request = store.get(id);
         request.onsuccess = () => {
           const previous = request.result?.senses || [];
           const added = new Set(entry.senses.map(sense => sense[3]));
-          store.put({ id: entry.id, senses: [...entry.senses, ...previous.filter(sense => !added.has(sense[3]))] });
+          const item = request.result;
+          const primary = item?.manualSense ? [item.manualSense] : [];
+          const combined = [...primary, ...entry.senses, ...previous.filter(sense => !added.has(sense[3]))];
+          const unique = new Map();
+          for (const sense of combined) if (!unique.has(sense[3])) unique.set(sense[3], sense);
+          store.put({ ...item, id, senses: [...unique.values()] });
         };
       }
     });
@@ -331,9 +604,11 @@ function makeSenseList(senses) {
 }
 
 function renderDefinition() {
-  const local = meanings.get(current.stem.toLowerCase());
+  const local = verbMeaning(current);
   const note = progress.get(current.id)?.note;
   const box = $("definition");
+  $("cardBackMeaning").textContent = note || currentEntry?.senses[0]?.[3] || local ||
+    (currentEntry === undefined ? "Ищем перевод…" : "Нет перевода");
   box.replaceChildren();
   if (note) {
     const heading = document.createElement("strong");
@@ -343,7 +618,7 @@ function renderDefinition() {
     box.append(heading, body);
   }
   if (currentEntry?.senses.length) {
-    if (currentEntry.word !== dictionary.normalize(current.stem)) {
+    if (currentEntry.word !== dictionaries.forLanguage(languageOf(current.id)).normalize(current.stem)) {
       const word = document.createElement("p");
       word.textContent = `Словарная форма: ${currentEntry.word}`;
       box.append(word);
@@ -385,21 +660,42 @@ function openCard(card, back) {
   question = studySession?.questions.get(card.id);
   const revision = ++cardRevision;
   const mode = question ? studySession.mode : "flip";
+  const language = languageOf(card.id);
+  const context = cardContext(card);
+  paintCardCategories(card);
   $("flashcard").dataset.mode = mode;
+  offerSentencePractice(card, mode === "reverse" || mode === "cloze");
+  $("cardRelatedWords").hidden = true;
+  $("cardRelatedWords").open = false;
+  const turn = $("kindleTurn");
+  turn.classList.add("reset-turn");
+  turn.classList.remove("is-flipped");
+  $("kindleFront").setAttribute("aria-hidden", "false");
+  $("kindleBack").setAttribute("aria-hidden", "true");
   $("headword").textContent = question?.text ?? card.stem;
-  $("headword").lang = mode === "reverse" ? "ru" : "en";
+  $("headword").lang = mode === "reverse" ? "ru" : language;
+  $("cardBackWord").textContent = card.stem;
+  $("cardBackWord").lang = language;
+  $("quizAnswer").lang = mode === "input" ? "ru" : language;
+  $("quote").lang = $("pronunciation").lang = language;
+  $("onlineDictionary").textContent = language === "es" ? "Открыть в WikDict" : "Открыть в Cambridge Dictionary";
   $("quizForm").hidden = !question;
   $("quizAnswer").value = "";
   $("quizFeedback").hidden = true;
   $("speak").hidden = mode === "reverse" || mode === "cloze";
   $("pronunciation").textContent = "";
-  $("cardSource").textContent = card.book || (card.source === "dictionary" ? "Офлайн-словарь" : "Kindle");
-  $("quote").textContent = card.context;
-  $("context").hidden = !card.context || mode === "cloze" || mode === "reverse";
-  $("context").open = false;
+  $("cardSource").textContent = "";
+  $("quote").textContent = context;
+  $("context").hidden = !context || mode !== "flip";
+  $("context").open = mode === "flip";
   $("cardOptions").open = false;
-  $("answer").hidden = $("ratings").hidden = true;
-  $("reveal").hidden = false;
+  $("answer").hidden = true;
+  delete $("flashcard").dataset.revealed;
+  $("cardInfo").tabIndex = -1;
+  $("cardInfo").scrollTop = 0;
+  swipe.enable(false);
+  $("flipCard").hidden = !!question;
+  $("reveal").hidden = !question;
   $("sessionProgress").hidden = !studySession;
   $("position").textContent = studySession ? `Карточек осталось: ${studySession.queue.length + 1}` : "";
   if (studySession) {
@@ -407,6 +703,8 @@ function openCard(card, back) {
     $("sessionProgress").value = studySession.covered.size;
   }
   show("card");
+  turn.getBoundingClientRect();
+  turn.classList.remove("reset-turn");
   if (!studySession && back === "dictionaryView") reveal();
   lookup(card).then(found => {
     if (cardRevision !== revision || view !== "card") return;
@@ -422,25 +720,37 @@ function openCard(card, back) {
 }
 
 function reveal(checked = null) {
-  if (!current) return;
+  if (!current || !$("answer").hidden) return;
   cardButtons();
   renderDefinition();
   $("answer").hidden = false;
+  offerSentencePractice(current);
+  paintCardRelatedWords(current);
+  $("flashcard").dataset.revealed = "";
+  $("cardSource").textContent = current.book || (current.source === "dictionary" ? "Офлайн-словарь" : current.source === "manual" ? "Своё слово" : "Kindle");
+  const annotation = cardAnnotation(current);
+  $("cardAnnotation").textContent = annotation ? `Моя пометка · ${annotation}` : "";
+  $("cardAnnotation").hidden = !annotation;
+  $("cardInfo").tabIndex = 0;
+  $("kindleFront").setAttribute("aria-hidden", "true");
+  $("kindleBack").setAttribute("aria-hidden", "false");
+  $("kindleTurn").classList.add("is-flipped");
+  $("flipCard").hidden = true;
   $("reveal").hidden = true;
   $("quizForm").hidden = true;
   $("speak").hidden = false;
-  $("context").hidden = !current.context;
+  $("context").hidden = !$("quote").textContent;
   $("context").open = true;
   if (question) {
     $("headword").textContent = current.stem;
-    $("headword").lang = "en";
+    $("headword").lang = languageOf(current.id);
     if (question.ipa) $("pronunciation").textContent = `/${question.ipa}/`;
     $("quizFeedback").textContent = checked === true ? "Ответ совпал."
       : `Ожидаемый ответ — ${question.expected.slice(0, 4).join(" / ")}.`;
     $("quizFeedback").hidden = false;
     $("quizFeedback").className = checked === true ? "match" : "correction";
   }
-  $("ratings").hidden = !studySession;
+  swipe.enable(!!studySession);
   if (studySession) {
     const now = Date.now();
     const intervals = study.previews(progress.get(current.id), now);
@@ -466,19 +776,21 @@ function nextCard() {
   const due = [...session.waiting].find(([id]) => id !== current?.id && study.due(progress.get(id)) <= Date.now());
   const next = due ? due[1] : session.queue.shift();
   if (due) session.waiting.delete(due[0]);
-  if (next) { openCard(next, "library"); return; }
+  if (next) { openCard(cards.get(next.id) || next, sessionOrigin); return; }
   resultCards = [...session.waiting.values()];
   $("sessionTotal").textContent = `Оценок: ${session.ratings} · Не вспомнили: ${session.errors}`;
+  $("finishReview").textContent = sessionOrigin === "categoryView" ? "К категории" : "К карточкам";
   $("retryMistakes").hidden = !resultCards.length;
   studySession = null;
   current = null;
   show("sessionDone");
 }
 
-async function review(selection) {
+async function review(selection, origin = "library") {
   if (!selection.length) return;
   if (submitting) return;
   submitting = true;
+  const language = profile;
   const mode = $("quizMode").value;
   const queue = [], questions = new Map();
   if (mode !== "flip") showNotice("Подбираем карточки для этого формата…");
@@ -487,8 +799,9 @@ async function review(selection) {
       if (mode !== "flip") {
         const found = mode === "cloze" ? undefined : await lookup(card);
         const translations = [progress.get(card.id)?.note, ...((found?.senses || []).map(sense => sense[3])),
-          meanings.get(card.stem.toLowerCase())].filter(Boolean);
-        const item = quiz.prompt(mode, card, translations);
+          verbMeaning(card)].filter(Boolean);
+        const context = cardContext(card);
+        const item = quiz.prompt(mode, { ...card, context }, translations);
         if (!item) continue;
         item.ipa = found?.senses.find(sense => sense[1])?.[1];
         questions.set(card.id, item);
@@ -497,11 +810,13 @@ async function review(selection) {
       if (queue.length === 24) break;
     }
   } finally { submitting = false; }
+  if (language !== profile) return;
   if (!queue.length) {
     showNotice(mode === "cloze" ? "В этой очереди нет фраз, где можно скрыть изучаемое слово." : "Для этих карточек пока нужны переводы.");
     return;
   }
   studySession = { queue, questions, mode, count: queue.length, covered: new Set(), waiting: new Map(), ratings: 0, errors: 0 };
+  sessionOrigin = origin;
   current = null;
   showNotice("");
   nextCard();
@@ -531,14 +846,14 @@ async function rate(name) {
 }
 
 function back() {
+  const dialog = document.querySelector("dialog[open]");
+  if (dialog) { dialog.close(); return true; }
   if (view === "library") return false;
   if (view === "card") {
     current = null;
     studySession = null;
     show(backView);
-  } else {
-    show("library");
-  }
+  } else show(view === "sessionDone" ? sessionOrigin : "library");
   return true;
 }
 
@@ -557,8 +872,35 @@ $("scanQr").onclick = () => bridge?.scanKindle();
 $("kindleUsb").hidden = $("kindleDatabase").hidden = !bridge;
 $("kindleUsb").onclick = () => { showNotice("Ищем словарь Kindle по USB…"); bridge.readKindleUsb("database"); };
 $("kindleDatabase").onclick = () => bridge.chooseKindleFile("database");
-$("libraryTab").onclick = $("finishReview").onclick = () => show("library");
+$("libraryTab").onclick = () => show("library");
+$("finishReview").onclick = () => show(sessionOrigin);
 $("dictionaryTab").onclick = $("browseWords").onclick = () => { show("dictionaryView"); renderDictionary(); };
+$("manualTab").onclick = () => show("manualView");
+$("manualWord").oninput = () => {
+  clearTimeout(manualTimer);
+  manualRevision++;
+  for (const [id, value] of manualAuto) {
+    if ($(id).value === value) $(id).value = "";
+  }
+  manualAuto.clear();
+  $("manualStatus").textContent = "";
+  manualTimer = setTimeout(suggestManualWord, 280);
+};
+$("manualLookup").onclick = () => {
+  clearTimeout(manualTimer);
+  suggestManualWord(true);
+};
+$("manualForm").onsubmit = event => {
+  event.preventDefault();
+  saveManualWord();
+};
+$("manualWords").onclick = event => {
+  const row = event.target.closest("[data-manual-word]");
+  const entry = ownWords.get(row?.dataset.manualWord);
+  if (!entry?.manualSense) return;
+  editManualWord(entry);
+  $("manualWord").focus();
+};
 $("importForm").onsubmit = event => { event.preventDefault(); beginImport(); };
 $("kindleWords").onclick = event => {
   const row = event.target.closest("[data-word]");
@@ -572,14 +914,24 @@ $("deckStats").onclick = event => {
   paintLibrary();
 };
 $("resetFilter").onclick = () => { filter = "all"; limit = 60; paintLibrary(); };
-$("findWord").oninput = $("findBook").onchange = () => { limit = 60; paintLibrary(); };
+$("findWord").oninput = () => { limit = 60; paintLibrary(); };
+$("allSources").onclick = $("noSources").onclick = event => {
+  disabledSources = event.currentTarget.id === "allSources" ? new Set() : new Set(sourceOptions.keys());
+  paintSources();
+  saveSources();
+};
 $("moreWords").onclick = () => { limit += 60; paintLibrary(); };
-$("review").onclick = () => review(study.pick(cards.values(), progress, Date.now()));
-$("practiceErrors").onclick = () => review(study.pick(filtered(), progress, Date.now(), true));
-$("practiceNew").onclick = () => review(filtered().filter(card => study.stage(progress.get(card.id)) === "new"));
-$("retryMistakes").onclick = () => review(resultCards);
+$("review").onclick = () => review(study.pick(enabledCards(), progress, Date.now()));
+$("practiceErrors").onclick = () => review(study.pick(filtered(enabledCards()), progress, Date.now(), true));
+$("practiceNew").onclick = () => review(filtered(enabledCards()).filter(card => study.stage(progress.get(card.id)) === "new"));
+$("retryMistakes").onclick = () => review(resultCards, sessionOrigin);
 $("backToWords").onclick = back;
 $("reveal").onclick = () => reveal();
+$("flipCard").onclick = () => {
+  const keyboard = document.activeElement === $("flipCard");
+  reveal();
+  if (keyboard) (studySession ? gradeButtons[0] : $("cardInfo")).focus({ preventScroll: true });
+};
 $("quizForm").onsubmit = event => {
   event.preventDefault();
   if (question) reveal(quiz.check($("quizAnswer").value, question.expected));
@@ -600,15 +952,19 @@ $("dictionaryFile").onchange = async () => {
 };
 $("onlineDictionary").onclick = () => {
   if (!current) return;
-  const word = current.stem.trim().replace(/\s+/g, "-");
-  if (bridge) bridge.openDictionary(word);
-  else window.open("https://dictionary.cambridge.org/dictionary/english-russian/" + encodeURIComponent(word), "_blank", "noopener,noreferrer");
+  const spanish = languageOf(current.id) === "es";
+  const word = (currentEntry?.word || current.stem).trim();
+  if (spanish && bridge) bridge.openSpanishDictionary(word);
+  else if (spanish) window.open("https://www.wikdict.com/es-ru/" + encodeURIComponent(word), "_blank", "noopener,noreferrer");
+  else if (bridge) bridge.openDictionary(word.replace(/\s+/g, "-"));
+  else window.open("https://dictionary.cambridge.org/dictionary/english-russian/" + encodeURIComponent(word.replace(/\s+/g, "-")), "_blank", "noopener,noreferrer");
 };
 $("speak").onclick = () => {
   if (!current) return;
-  if (bridge) { bridge.speak(current.stem, "en-US"); return; }
-  const voice = window.speechSynthesis?.getVoices().find(item => item.localService && item.lang.startsWith("en"));
-  if (!voice) { showNotice("Офлайн-голос английского недоступен."); return; }
+  const language = languageOf(current.id);
+  if (bridge) { bridge.speak(current.stem, language === "es" ? "es-ES" : "en-US"); return; }
+  const voice = window.speechSynthesis?.getVoices().find(item => item.localService && item.lang.toLowerCase().split(/[-_]/)[0] === language);
+  if (!voice) { showNotice("Для этого языка нет установленного офлайн-голоса."); return; }
   const speech = new SpeechSynthesisUtterance(current.stem);
   speech.voice = voice;
   speechSynthesis.cancel();
@@ -616,7 +972,9 @@ $("speak").onclick = () => {
 };
 $("dictionaryWords").onclick = event => {
   const row = event.target.closest("[data-definition]");
-  if (row) openCard(cards.get(row.dataset.definition) || localCard(row.dataset.definition), "dictionaryView");
+  if (row && languageOf(row.dataset.definition) === profile) {
+    openCard(cards.get(row.dataset.definition) || localCard(bareId(row.dataset.definition)), "dictionaryView");
+  }
 };
 $("dictionarySearch").oninput = () => {
   clearTimeout(searchTimer);
@@ -624,14 +982,16 @@ $("dictionarySearch").oninput = () => {
   searchTimer = setTimeout(renderDictionary, 135);
 };
 $("topic").onchange = () => { $("dictionarySearch").value = ""; renderDictionary(); };
-for (const [value, topic] of Object.entries(dictionary.topics)) $("topic").add(new Option(topic.title, value));
 $("addTopic").onclick = async () => {
+  const language = profile;
+  const lexicon = dictionary;
   const topic = dictionary.topics[$("topic").value];
   if (!topic) return;
   try {
-    const entries = await Promise.all(topic.words.map(dictionary.exact));
-    await addDictionaryWords(entries.filter(Boolean).map(entry => entry.word));
-    await renderDictionary();
+    const entries = await Promise.all(topic.words.map(lexicon.exact));
+    if (language !== profile) return;
+    await addDictionaryWords(entries.filter(Boolean).map(entry => entry.word), language);
+    if (language === profile) await renderDictionary();
   } catch {
     showNotice("Не удалось загрузить подборку.");
   }
@@ -639,7 +999,7 @@ $("addTopic").onclick = async () => {
 $("addWord").onclick = async () => {
   if (!current) return;
   const id = current.id;
-  await addDictionaryWords([id]);
+  await addDictionaryWords([current.stem], languageOf(id));
   if (current?.id === id) cardButtons();
 };
 $("noteForm").onsubmit = async event => {
@@ -671,11 +1031,38 @@ $("markKnown").onclick = async () => {
     submitting = false;
   }
 };
+let deleteTarget;
+function confirmCardRemoval(card) {
+  if (!card || submitting || $("removeWordDialog").open) return;
+  deleteTarget = card.id;
+  $("removeWordText").textContent = `«${card.stem}» исчезнет из списка и занятий.`;
+  $("removeWordDialog").showModal();
+}
+$("removeWord").onclick = () => confirmCardRemoval(current);
+$("cancelRemoveWord").onclick = () => $("removeWordDialog").close();
+$("confirmRemoveWord").onclick = async () => {
+  $("removeWordDialog").close();
+  const id = deleteTarget;
+  if (!id || submitting) return;
+  submitting = true;
+  try {
+    await transaction(["cards"], "readwrite", tx => tx.objectStore("cards").delete(id));
+    await load();
+    if (studySession && current?.id === id) {
+      studySession.queue = studySession.queue.filter(card => card.id !== id);
+      studySession.waiting.delete(id);
+      nextCard();
+    }
+    else if (view === "card" && current?.id === id) back();
+    showNotice("Карточка удалена.");
+  } catch { showNotice("Не удалось удалить карточку."); }
+  finally { submitting = false; }
+};
 $("readCredits").onclick = async () => {
   const target = $("creditsText");
   if (!target.hidden) { target.hidden = true; return; }
   try {
-    const files = await Promise.all(["SOURCES.txt", "LICENSE.txt", "FSRS-LICENSE.txt", "ZXING-LICENSE.txt"].map(async file => {
+    const files = await Promise.all(["SOURCES.txt", "LICENSE.txt", "WIKDICT-LICENSE.txt", "FSRS-LICENSE.txt", "ZXING-LICENSE.txt"].map(async file => {
       const response = await fetch(`lexicon/${file}`);
       if (!response.ok) throw new Error();
       return response.text();
@@ -687,15 +1074,69 @@ $("readCredits").onclick = async () => {
   }
 };
 for (const button of gradeButtons) button.onclick = () => rate(button.dataset.grade);
-try {
-  $("quizMode").value = localStorage.getItem("moonpage.kindleMode") || "flip";
+const modeKey = () => profile === "es" ? "moonpage.kindleMode.es" : "moonpage.kindleMode";
+function profileControls() {
+  const language = profile;
+  const spanish = language === "es";
+  disabledSources = new Set();
+  try {
+    const saved = JSON.parse(localStorage.getItem(`moonpage.kindleSources.${profile}`) || "[]");
+    if (Array.isArray(saved)) disabledSources = new Set(saved);
+  } catch {}
+  $("languageProfile").value = language;
+  $("dictionaryTitle").textContent = spanish ? "Испанско-русский словарь" : "Англо-русский словарь";
+  $("dictionarySearch").placeholder = `Слово или выражение по-${spanish ? "испански" : "английски"}`;
+  $("dictionarySearch").lang = $("findWord").lang = language;
+  $("manualWord").lang = $("manualExample").lang = language;
+  $("manualLanguage").textContent = spanish
+    ? "Испанские слова и выражения с переводом на русский."
+    : "Английские слова и выражения с переводом на русский.";
+  $("topic").replaceChildren(new Option("Выбрать тему", ""),
+    ...Object.entries(dictionary.topics).map(([id, topic]) => new Option(topic.title, id)));
+  $("quizMode").options[1].textContent = `Написать перевод · ${language.toUpperCase()} → RU`;
+  $("quizMode").options[2].textContent = `Вспомнить слово · RU → ${language.toUpperCase()}`;
+  $("quizMode").value = "flip";
+  try { $("quizMode").value = localStorage.getItem(modeKey()) || "flip"; } catch {}
   if (!$("quizMode").value) $("quizMode").value = "flip";
-  $("quizMode").onchange = () => localStorage.setItem("moonpage.kindleMode", $("quizMode").value);
-} catch {}
+  $("categoryQuizMode").replaceChildren(...[...$("quizMode").options].map(option => new Option(option.textContent, option.value)));
+  $("categoryQuizMode").value = $("quizMode").value;
+  $("dictionaryCount").textContent = "";
+  dictionary.metadata().then(data => {
+    if (language === profile) $("dictionaryCount").textContent = `${data.count.toLocaleString("ru-RU")} слов и выражений · доступно офлайн`;
+  }).catch(() => {
+    if (language === profile) $("dictionaryCount").textContent = "Встроенные данные недоступны.";
+  });
+}
+$("quizMode").onchange = () => {
+  $("categoryQuizMode").value = $("quizMode").value;
+  try { localStorage.setItem(modeKey(), $("quizMode").value); } catch {}
+};
+$("languageProfile").onchange = async () => {
+  const language = $("languageProfile").value;
+  if (language === profile) return;
+  profile = language === "es" ? "es" : "en";
+  dictionary = dictionaries.forLanguage(profile);
+  try { localStorage.setItem("moonpage.kindleLanguage", profile); } catch {}
+  searchRevision++;
+  clearTimeout(searchTimer);
+  filter = "all";
+  limit = 60;
+  $("findWord").value = $("dictionarySearch").value = "";
+  resetCategoryView();
+  $("dictionaryWords").replaceChildren();
+  editManualWord();
+  showNotice("");
+  profileControls();
+  if (view === "sentencesView") renderSentenceJournal();
+  try {
+    await load();
+    if (view === "dictionaryView") await renderDictionary();
+  } catch { showNotice("Не удалось открыть выбранный профиль."); }
+};
+initCategories();
+initSentencePractice();
+profileControls();
 const ready = load();
 ready.catch(() => showNotice("Не удалось открыть хранилище карточек на телефоне."));
 if (location.hash === "#dictionary") $("dictionaryTab").click();
-dictionary.metadata().then(data => {
-  $("dictionaryCount").textContent = `${data.count.toLocaleString("ru-RU")} слов и выражений · доступно офлайн`;
-}).catch(error => console.warn("Offline lexicon:", error.message));
 setInterval(() => { if (view === "library" && !document.hidden) paintLibrary(); }, 30_000);

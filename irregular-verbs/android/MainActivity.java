@@ -4,9 +4,13 @@ import android.app.Activity;
 import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
@@ -18,6 +22,7 @@ import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
 import android.util.Log;
 import android.view.View;
+import android.view.HapticFeedbackConstants;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -39,6 +44,14 @@ import java.net.Proxy;
 import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.Arrays;
+
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 import java.util.Collections;
 import java.util.Locale;
 import java.util.Set;
@@ -62,7 +75,6 @@ public class MainActivity extends Activity {
     private String usbAction;
     private UsbManager usb;
     private volatile byte[] incomingFile;
-    private volatile byte[] incomingProgress;
     private boolean notebookExport;
     private boolean receiving;
     private boolean scanning;
@@ -88,10 +100,12 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         module = getIntent().getStringExtra("module");
         if (module == null) module = getIntent().getBooleanExtra("kindle", false) ? "kindle" : "verbs";
+        if (!"kindle".equals(module) && !"notebook".equals(module)) module = "verbs";
         kindle = "kindle".equals(module);
-        String entry = kindle || "notebook".equals(module) || "sync".equals(module)
+        String entry = kindle || "notebook".equals(module)
             ? "https://" + ASSET_HOST + "/assets/" + module + ".html" : ENTRY;
         if (kindle || "notebook".equals(module)) {
             usb = (UsbManager) getSystemService(USB_SERVICE);
@@ -100,17 +114,12 @@ public class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) registerReceiver(usbReceiver, permission, Context.RECEIVER_NOT_EXPORTED);
             else registerReceiver(usbReceiver, permission);
         }
-        int background = Color.rgb(246, 247, 241);
-        getWindow().setStatusBarColor(background);
-        getWindow().setNavigationBarColor(background);
+        String theme = ThemePreference.current(this);
+        int background = ThemePreference.background(theme);
+        ThemePreference.applyBars(this, theme);
         browser = new WebView(this);
         browser.setBackgroundColor(background);
         setContentView(browser);
-        int chrome = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) chrome |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-        else getWindow().setNavigationBarColor(Color.rgb(23, 60, 52));
-        getWindow().getDecorView().setSystemUiVisibility(chrome);
-
         WebSettings settings = browser.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -126,20 +135,21 @@ public class MainActivity extends Activity {
                 return !entry.equals(request.getUrl().toString());
             }
 
-            @Override public void onPageFinished(WebView view, String url) {
-                if (!kindle || !entry.equals(url)) return;
-                String link = getIntent().getStringExtra("sharedLink");
-                if (link != null) {
-                    getIntent().removeExtra("sharedLink");
-                    view.evaluateJavascript("window.kindleOffer(" + JSONObject.quote(link) + ")", null);
-                }
-            }
-
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 return offlineAsset(request.getUrl());
             }
         });
         browser.loadUrl(entry);
+    }
+
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        if (browser == null) return;
+        WebView view = browser;
+        view.requestLayout();
+        view.post(() -> {
+            if (view == browser) view.evaluateJavascript("window.CardSwipe?.refreshViewport()", null);
+        });
     }
 
     private WebResourceResponse offlineAsset(Uri url) {
@@ -160,13 +170,8 @@ public class MainActivity extends Activity {
                 incomingFile = null;
                 if (file != null) return inbound("text/plain", file);
             }
-            if ("sync".equals(module) && "/assets/incoming-progress".equals(path)) {
-                byte[] progress = incomingProgress;
-                incomingProgress = null;
-                if (progress != null) return inbound("application/json", progress);
-            }
-            if (path != null && (path.matches("/assets/(index\\.html|style\\.css|app\\.js|engine\\.js|theme\\.js|bank\\.js|(?:kindle|notebook|sync)\\.(html|css|js)|learning-sync\\.js|kindle-(study|dictionary|quiz)\\.js|fsrs\\.js)")
-                    || (kindle && path.matches("/assets/lexicon/([a-z_]{2}\\.json|index\\.json|LICENSE\\.txt|SOURCES\\.txt|FSRS-LICENSE\\.txt|ZXING-LICENSE\\.txt)")))) {
+            if (path != null && (path.matches("/assets/(index\\.html|style\\.css|app\\.js|engine\\.js|theme\\.js|bank\\.js|(?:kindle|notebook|import-preview)\\.(html|css|js)|card-swipe\\.(css|js)|kindle-(study|dictionary|quiz|categories|sentences)\\.js|fsrs\\.js)")
+                    || (kindle && path.matches("/assets/lexicon/((?:es-)?(?:[a-z_]{2}|index)\\.json|LICENSE\\.txt|SOURCES\\.txt|WIKDICT-LICENSE\\.txt|FSRS-LICENSE\\.txt|ZXING-LICENSE\\.txt)")))) {
                 String file = path.substring("/assets/".length());
                 String type = file.endsWith(".js") ? "application/javascript"
                     : file.endsWith(".css") ? "text/css" : file.endsWith(".json") ? "application/json"
@@ -176,7 +181,7 @@ public class MainActivity extends Activity {
                     return new WebResourceResponse(type, "UTF-8", 200, "OK",
                         Collections.singletonMap("Cache-Control", "no-store"), getAssets().open(bundled));
                 } catch (IOException error) {
-                    Log.w("ListPadAssets", "Cannot read packaged asset " + file, error);
+                    Log.w("MoonpageAssets", "Cannot read packaged asset " + file, error);
                 }
             }
         }
@@ -190,8 +195,39 @@ public class MainActivity extends Activity {
     }
 
     private final class Controls {
+        @JavascriptInterface public String themeChoice() {
+            return ThemePreference.stored(MainActivity.this);
+        }
+
+        @JavascriptInterface public void initializeTheme(String value) {
+            runOnUiThread(() -> {
+                if (ThemePreference.stored(MainActivity.this).isEmpty()) ThemePreference.save(MainActivity.this, value);
+                ThemePreference.applyBars(MainActivity.this, ThemePreference.current(MainActivity.this));
+            });
+        }
+
         @JavascriptInterface public void receiveKindle(String link, String manifest) {
             if (kindle) runOnUiThread(() -> downloadKindle(link, manifest));
+        }
+
+        @JavascriptInterface public void copySentenceDay(int requestId, String text) {
+            if (!kindle) return;
+            runOnUiThread(() -> {
+                if (browser == null || isDestroyed()) return;
+                boolean copied = false;
+                if (text != null && !text.isEmpty() && text.length() <= 150_000) {
+                    try {
+                        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                        if (clipboard != null) {
+                            clipboard.setPrimaryClip(ClipData.newPlainText("Moonpage", text));
+                            copied = true;
+                        }
+                    } catch (RuntimeException error) {
+                        Log.w("MoonpageAssets", "Sentence clipboard unavailable", error);
+                    }
+                }
+                browser.evaluateJavascript("window.sentenceCopyResult?.(" + requestId + ", " + copied + ")", null);
+            });
         }
 
         @JavascriptInterface public void closeKindle() {
@@ -199,10 +235,10 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface public void scanKindle() {
-            if (kindle || "sync".equals(module)) runOnUiThread(() -> {
+            if (kindle) runOnUiThread(() -> {
                 if (!receiving && !scanning && !isDestroyed()) {
                     scanning = true;
-                    startActivityForResult(new Intent(MainActivity.this, QrScanActivity.class).putExtra("mode", module), SCAN_KINDLE);
+                    startActivityForResult(new Intent(MainActivity.this, QrScanActivity.class), SCAN_KINDLE);
                 }
             });
         }
@@ -240,18 +276,44 @@ public class MainActivity extends Activity {
             });
         }
 
+        @JavascriptInterface public void exportDescriptionDay(String day, String text) {
+            if (!kindle || day == null || !day.matches("\\d{4}-\\d{2}-\\d{2}")
+                    || text == null || text.isEmpty() || text.length() > KindleUsb.LIMIT) return;
+            runOnUiThread(() -> {
+                byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+                if (bytes.length > KindleUsb.LIMIT) { notice("Выберите меньше записей для выгрузки."); return; }
+                saveFile(bytes, "text/plain", "Moonpage-Descriptions-" + day + ".txt", true);
+            });
+        }
+
         @JavascriptInterface public void openDictionary(String word) {
             if (!kindle || word == null || word.isEmpty() || word.length() > 160) return;
             Uri url = new Uri.Builder().scheme("https").authority("dictionary.cambridge.org")
                 .appendPath("dictionary").appendPath("english-russian").appendPath(word).build();
+            openBrowser(url);
+        }
+
+        @JavascriptInterface public void openSpanishDictionary(String word) {
+            if (!kindle || word == null || word.isEmpty() || word.length() > 160) return;
+            Uri url = new Uri.Builder().scheme("https").authority("www.wikdict.com")
+                .appendPath("es-ru").appendPath(word).build();
+            openBrowser(url);
+        }
+
+        private void openBrowser(Uri url) {
             runOnUiThread(() -> {
                 try { startActivity(new Intent(Intent.ACTION_VIEW, url)); }
                 catch (ActivityNotFoundException failure) { notice("Браузер недоступен."); }
             });
         }
 
-        @JavascriptInterface public void syncProgress(String link, String progress) {
-            if ("sync".equals(module)) runOnUiThread(() -> exchangeProgress(link, progress));
+        @JavascriptInterface public void hapticSwipe() {
+            if (!kindle && !"verbs".equals(module)) return;
+            runOnUiThread(() -> {
+                if (browser != null && !isDestroyed()) {
+                    browser.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                }
+            });
         }
 
         @JavascriptInterface public void speak(String text, String accent) {
@@ -359,17 +421,28 @@ public class MainActivity extends Activity {
         });
     }
 
-    static URI transferAddress(String link) {
-        return transferAddress(link, false);
+    private static boolean localHost(String host) {
+        if (host == null || !host.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")) return false;
+        String[] parts = host.split("\\.");
+        int[] octets = new int[4];
+        for (int i = 0; i < parts.length; i++) {
+            if (parts[i].length() > 1 && parts[i].startsWith("0")) return false;
+            octets[i] = Integer.parseInt(parts[i]);
+            if (octets[i] > 255) return false;
+        }
+        return octets[0] == 10
+            || (octets[0] == 192 && octets[1] == 168)
+            || (octets[0] == 172 && octets[1] >= 16 && octets[1] <= 31)
+            || (octets[0] == 169 && octets[1] == 254);
     }
 
-    static URI transferAddress(String link, boolean sync) {
+    static URI transferAddress(String link) {
         try {
             if (link == null || link.length() > 200) return null;
             URI uri = URI.create(link.trim());
-            if (!"http".equals(uri.getScheme()) || !local.listpad.phone.MainActivity.localHost(uri.getHost())
+            if (!"http".equals(uri.getScheme()) || !localHost(uri.getHost())
                     || uri.getPort() < 1 || uri.getPort() > 65535 || uri.getRawUserInfo() != null
-                    || !(sync ? "/kindle/sync" : "/kindle/receive").equals(uri.getRawPath()) || uri.getRawQuery() != null
+                    || !"/kindle/receive".equals(uri.getRawPath()) || uri.getRawQuery() != null
                     || uri.getRawFragment() == null || !uri.getRawFragment().matches("[A-Za-z0-9_-]{32}")) {
                 return null;
             }
@@ -379,34 +452,12 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void exchangeProgress(String link, String progress) {
-        if (receiving) return;
-        URI address = transferAddress(link, true);
-        if (address == null || progress == null || progress.length() > ProgressTransfer.LIMIT) {
-            deliverProgress(null, "Используйте QR-код из раздела «Синхронизация» на ПК.");
-            return;
-        }
-        byte[] bytes = progress.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > ProgressTransfer.LIMIT) {
-            deliverProgress(null, "Прогресс превышает размер одной передачи.");
-            return;
-        }
-        receiving = true;
-        new Thread(() -> {
-            try { deliverProgress(ProgressTransfer.exchange(address, bytes), null); }
-            catch (Exception failure) {
-                deliverProgress(null, "Не удалось обменяться прогрессом. Подключитесь к той же сети и создайте новый QR.");
-            }
-        }, "moonpage-progress").start();
-    }
-
-    private void deliverProgress(byte[] payload, String error) {
-        runOnUiThread(() -> {
-            receiving = false;
-            if (browser == null || isDestroyed()) return;
-            incomingProgress = payload;
-            browser.evaluateJavascript("window.syncReceived(" + (error == null ? "null" : JSONObject.quote(error)) + ")", null);
-        });
+    private static Cipher transferCipher(int mode, SecretKeySpec key, byte[] nonce, String purpose)
+            throws GeneralSecurityException {
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(mode, key, new GCMParameterSpec(128, nonce));
+        cipher.updateAAD(("moonpage-kindle-v2:" + purpose).getBytes(StandardCharsets.US_ASCII));
+        return cipher;
     }
 
     private void downloadKindle(String link, String manifest) {
@@ -431,28 +482,38 @@ public class MainActivity extends Activity {
                 connection.setInstanceFollowRedirects(false);
                 connection.setConnectTimeout(6000);
                 connection.setReadTimeout(6000);
-                connection.setRequestProperty("Authorization", "Bearer " + uri.getRawFragment());
                 byte[] request = manifest.getBytes(StandardCharsets.UTF_8);
                 if (request.length > MAX_KNOWN) throw new IOException("Manifest too large");
+                byte[] keyBytes = MessageDigest.getInstance("SHA-256").digest(
+                    ("moonpage-kindle-v2:key:" + uri.getRawFragment()).getBytes(StandardCharsets.US_ASCII));
+                SecretKeySpec key = new SecretKeySpec(keyBytes, "AES");
+                byte[] requestNonce = new byte[12];
+                new SecureRandom().nextBytes(requestNonce);
+                byte[] encrypted = transferCipher(Cipher.ENCRYPT_MODE, key, requestNonce, "request").doFinal(request);
                 connection.setRequestMethod("POST");
                 connection.setDoOutput(true);
-                connection.setRequestProperty("Content-Type", "application/json");
-                connection.setFixedLengthStreamingMode(request.length);
+                connection.setRequestProperty("Content-Type", "application/octet-stream");
+                connection.setFixedLengthStreamingMode(requestNonce.length + encrypted.length);
                 try (OutputStream output = connection.getOutputStream()) {
-                    output.write(request);
+                    output.write(requestNonce);
+                    output.write(encrypted);
                 }
                 int status = connection.getResponseCode();
                 if (status == 401) {
                     error = "Ссылка истекла или закрыта. Покажите новый QR-код на ПК.";
-                } else if (status == 405) {
-                    error = "Обновите Лист на ПК, чтобы получать только новые и изменённые слова.";
+                } else if (status == 400 || status == 405 || status == 415) {
+                    error = "Для передачи нужен Moonpage 2.6.0 или новее на ПК.";
                 } else if (status == 200 && connection.getContentType() != null
-                        && connection.getContentType().startsWith("application/json")) {
+                        && "application/octet-stream".equals(connection.getContentType())) {
                     try (InputStream input = connection.getInputStream()) {
-                        deck = readLimited(input, MAX_DECK);
+                        byte[] packet = readBytes(input, MAX_DECK + 28);
+                        if (packet.length < 28) throw new IOException("Incomplete Kindle transfer");
+                        Cipher reply = transferCipher(Cipher.DECRYPT_MODE, key, Arrays.copyOf(packet, 12), "response");
+                        reply.updateAAD(requestNonce);
+                        deck = new String(reply.doFinal(packet, 12, packet.length - 12), StandardCharsets.UTF_8);
                     }
                 }
-            } catch (IOException ignored) {
+            } catch (IOException | GeneralSecurityException ignored) {
             } finally {
                 if (connection != null) connection.disconnect();
             }
@@ -486,7 +547,7 @@ public class MainActivity extends Activity {
                     });
                     playSpeech();
                 } else {
-                    notice("Офлайн-голос английского недоступен.");
+                    notice("Офлайн-голос недоступен.");
                     speech.shutdown();
                     speech = null;
                 }
@@ -498,12 +559,13 @@ public class MainActivity extends Activity {
 
     private void playSpeech() {
         if (pendingSpeech == null) return;
-        Locale preferred = "en-GB".equals(pendingAccent) ? Locale.UK : Locale.US;
+        Locale preferred = "es-ES".equals(pendingAccent) ? Locale.forLanguageTag("es-ES")
+            : "en-GB".equals(pendingAccent) ? Locale.UK : Locale.US;
         Voice selected = null;
         Set<Voice> voices = speech.getVoices();
         if (voices != null) {
             for (Voice voice : voices) {
-                if (voice.isNetworkConnectionRequired() || !"en".equals(voice.getLocale().getLanguage())
+                if (voice.isNetworkConnectionRequired() || !preferred.getLanguage().equals(voice.getLocale().getLanguage())
                     || (voice.getFeatures() != null
                         && voice.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED))) continue;
                 if (selected == null) selected = voice;
@@ -516,7 +578,7 @@ public class MainActivity extends Activity {
         String text = pendingSpeech;
         pendingSpeech = null;
         if (selected == null || speech.setVoice(selected) != TextToSpeech.SUCCESS) {
-            notice("Добавьте офлайн-голос английского в настройках синтеза речи Android.");
+            notice("Установите офлайн-голос этого языка в настройках синтеза речи Android.");
             return;
         }
         speech.setSpeechRate(.88f);
@@ -535,9 +597,8 @@ public class MainActivity extends Activity {
             scanning = false;
             if (resultCode == RESULT_OK && data != null && browser != null) {
                 String link = data.getStringExtra("sharedLink");
-                if (transferAddress(link, "sync".equals(module)) != null) {
-                    String callback = "sync".equals(module) ? "syncOffer" : "kindleOffer";
-                    browser.evaluateJavascript("window." + callback + "(" + JSONObject.quote(link) + ", true)", null);
+                if (transferAddress(link) != null) {
+                    browser.evaluateJavascript("window.kindleOffer(" + JSONObject.quote(link) + ", true)", null);
                 }
             }
             return;
@@ -602,7 +663,7 @@ public class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (browser == null) { super.onBackPressed(); return; }
-        browser.evaluateJavascript("Boolean(window.verbBack && window.verbBack())", handled -> {
+        browser.evaluateJavascript("Boolean(window.KindleImportPreview?.dismiss() || window.verbBack?.())", handled -> {
             if (!"true".equals(handled)) finish();
         });
     }

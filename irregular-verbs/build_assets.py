@@ -10,6 +10,12 @@ from build_lexicon import build_lexicon
 ROOT = Path(__file__).resolve().parent
 GROUPS = ("core", "extended", "derived")
 FORM = re.compile(r"[a-z]+(?:[ -][a-z]+)*\Z")
+RELEASE_ASSETS = {
+    "index.html", "app.js", "engine.js", "style.css", "card-swipe.css", "card-swipe.js",
+    "kindle.html", "kindle.css", "kindle.js", "kindle-study.js", "kindle-dictionary.js",
+    "kindle-categories.js", "kindle-quiz.js", "kindle-sentences.js", "fsrs.js",
+    "import-preview.css", "import-preview.js", "notebook.html", "notebook.css", "notebook.js",
+}
 BLANK = "{…}"
 PAST_TIME = re.compile(r"\b(?:yesterday|last \w+|in \d{4}|on Friday|at noon)\b")
 
@@ -146,9 +152,8 @@ def main():
     output = parser.parse_args().output
     output.mkdir(parents=True, exist_ok=True)
     bank = build_bank()
-    for asset in (ROOT / "web").iterdir():
-        if asset.is_file():
-            shutil.copyfile(asset, output / asset.name)
+    for name in sorted(RELEASE_ASSETS):
+        shutil.copyfile(ROOT / "web" / name, output / name)
     shutil.copyfile(ROOT.parent / "web/theme.js", output / "theme.js")
     payload = json.dumps(bank, ensure_ascii=False, separators=(",", ":"))
     (output / "bank.js").write_text(f"window.VERB_BANK={payload};\n", encoding="utf-8")

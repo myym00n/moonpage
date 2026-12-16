@@ -12,3 +12,4 @@
 .notebook-entry label { display:flex; align-items:center; gap:7px; }
 .notebook-entry input[type=checkbox] { width:20px; height:20px; }
 .notebook-entry textarea { display:block; margin:7px 0; width:100%; min-height:65px; padding:8px; font:inherit; border:1px solid var(--line); border-radius:8px; color:var(--ink); background:var(--page); }
+.notebook-annotation { padding:7px 9px; border-radius:7px; background:var(--wash); white-space:pre-wrap; }

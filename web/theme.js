@@ -1,13 +1,18 @@
 (() => {
   "use strict";
-  const choices = { system: "Системная", light: "Светлая", moon: "Лунная", dark: "Тёмная" };
-  const media = matchMedia("(prefers-color-scheme: dark)");
-  let choice = "system";
-  try { choice = localStorage.getItem("moonpage.theme") || "system"; } catch {}
-  if (!Object.hasOwn(choices, choice)) choice = "system";
+  const choices = { paper: "Чёрное на белом", ink: "Белое на чёрном", moon: "Цветная · Лунная" };
+  const nativeChoice = window.VerbAndroid?.themeChoice?.();
+  let choice = nativeChoice;
+  try { if (!choice) choice = localStorage.getItem("moonpage.theme"); } catch {}
+  if (!Object.hasOwn(choices, choice)) {
+    const dark = choice === "dark" || (choice !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+    choice = dark ? "ink" : "paper";
+    try { localStorage.setItem("moonpage.theme", choice); } catch {}
+  }
+  if (!nativeChoice) window.VerbAndroid?.initializeTheme?.(choice);
 
   function apply() {
-    document.documentElement.dataset.theme = choice === "system" ? (media.matches ? "dark" : "light") : choice;
+    document.documentElement.dataset.theme = choice;
   }
 
   function fill(container = document) {
@@ -24,9 +29,13 @@
     apply();
     fill();
   });
-  if (media.addEventListener) media.addEventListener("change", apply);
-  else media.addListener(apply);
   apply();
   fill();
-  window.MoonpageTheme = { fill };
+  window.MoonpageTheme = {
+    setForMobile(theme) {
+      if (!Object.hasOwn(choices, theme)) return;
+      choice = theme;
+      apply();
+    },
+  };
 })();

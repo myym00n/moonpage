@@ -1,6 +1,10 @@
-:root { color-scheme: light; font: 16px/1.5 system-ui, sans-serif; color: #172d28; background: #f3f6f1; }
+:root { color-scheme: light; font: 16px/1.5 system-ui, sans-serif; --ink:#172d28; --page:#f3f6f1; --line:#b8c5bb; color: var(--ink); background: var(--page); }
+:root[data-theme="paper"] { --ink:#141414; --page:#fff; --line:#b8b8b8; }
+:root[data-theme="ink"] { color-scheme:dark; --ink:#fff; --page:#0a0a0a; --line:#757575; }
+:root[data-theme="ink"] :is(.panel,input,select,button) { background:#171717; color:var(--ink); border-color:var(--line); }
+:root[data-theme="ink"] :is(.panel p,#count,label,#words small,a) { color:#ddd; }
 :root[data-theme="dark"] { color-scheme: dark; color: #edf3fa; background: #0c1525; }
-:root[data-theme="moon"] { color-scheme: dark; color: #f2effa; background: #17162a; }
+:root[data-theme="moon"] { color-scheme: dark; --ink:#f2effa; --page:#17162a; --line:#756d97; color:var(--ink); background:var(--page); }
 :root[data-theme="dark"] .panel, :root[data-theme="dark"] input, :root[data-theme="dark"] select { background: #192640; color: #edf3fa; border-color: #3a4b67; }
 :root[data-theme="moon"] .panel, :root[data-theme="moon"] input, :root[data-theme="moon"] select { background: #29263f; color: #f2effa; border-color: #514d74; }
 :root:is([data-theme="dark"],[data-theme="moon"]) :is(.panel p, #count, label, #words small, a) { color: #d3ddf2; }
@@ -34,3 +38,7 @@ input, select { width: 100%; min-width: 0; border-radius: 9px; border: 1px solid
 #words small { display: block; color: #52635c; }
 #words .row { justify-content: space-between; }
 @media (max-width: 500px) { #transfer { grid-template-columns: 1fr; } }
+
+.study-modules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 12px; }
+.study-module { margin: 0; padding: 22px; min-height: 122px; align-content: center; text-decoration: none; }
+.study-module:is(:hover, :focus-visible) { outline: 2px solid currentColor; outline-offset: -2px; }

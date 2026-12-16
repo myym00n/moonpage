@@ -24,7 +24,6 @@ import com.google.zxing.PlanarYUVLuminanceSource;
 import com.google.zxing.ReaderException;
 import com.google.zxing.common.HybridBinarizer;
 import com.google.zxing.qrcode.QRCodeReader;
-import local.listpad.phone.PdfPairing;
 
 import java.io.IOException;
 import java.util.Collections;
@@ -42,14 +41,10 @@ public class QrScanActivity extends Activity implements TextureView.SurfaceTextu
     private Camera.Size cameraSize;
     private boolean rotated;
     private boolean active;
-    private boolean pdf;
-    private boolean sync;
     private int generation;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        pdf = getIntent().getBooleanExtra("pdf", false);
-        sync = "sync".equals(getIntent().getStringExtra("mode"));
         getWindow().setStatusBarColor(Color.rgb(13, 30, 25));
         getWindow().setNavigationBarColor(Color.rgb(13, 30, 25));
 
@@ -58,7 +53,7 @@ public class QrScanActivity extends Activity implements TextureView.SurfaceTextu
         layout.setBackgroundColor(Color.rgb(13, 30, 25));
         layout.setPadding(dp(16), dp(12), dp(16), dp(12));
         Button close = new Button(this);
-        close.setText(pdf ? "← К подключению PDF" : sync ? "← К синхронизации" : "← К словам Kindle");
+        close.setText("← К словам Kindle");
         close.setAllCaps(false);
         close.setOnClickListener(view -> finish());
         layout.addView(close);
@@ -74,8 +69,7 @@ public class QrScanActivity extends Activity implements TextureView.SurfaceTextu
         message.setTextColor(Color.WHITE);
         message.setGravity(Gravity.CENTER);
         message.setPadding(0, dp(12), 0, dp(8));
-        message.setText(pdf ? "Наведите камеру на QR-код подключения PDF."
-            : sync ? "Наведите камеру на QR-код синхронизации." : "Наведите камеру на QR-код со словами Kindle.");
+        message.setText("Наведите камеру на QR-код со словами Kindle.");
         layout.addView(message);
         setContentView(layout);
 
@@ -202,13 +196,12 @@ public class QrScanActivity extends Activity implements TextureView.SurfaceTextu
     private void process(String link, int cycle) {
         if (!active || camera == null || generation != cycle) return;
         if (link != null) {
-            if (pdf ? PdfPairing.fromQr(link) != null : MainActivity.transferAddress(link, sync) != null) {
+            if (MainActivity.transferAddress(link) != null) {
                 setResult(RESULT_OK, new Intent().putExtra("sharedLink", link));
                 finish();
                 return;
             }
-            message.setText(pdf ? "Нужен QR-код из окна «Подключить телефон» на компьютере."
-                : "Нужен QR-код из раздела «Слова Kindle» на компьютере.");
+            message.setText("Нужен QR-код из раздела «Слова Kindle» на компьютере.");
         }
         preview.postDelayed(() -> requestFrame(cycle), 140);
     }

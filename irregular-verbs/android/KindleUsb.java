@@ -105,6 +105,10 @@ final class KindleUsb {
         return value == null ? "" : value.substring(0, Math.min(value.length(), limit)).trim().replaceAll("\\s+", " ");
     }
 
+    private static String withoutCopyNumber(String value) {
+        return value.replaceFirst("(?:\\s*\\(\\d{1,3}\\))+$", "").trim();
+    }
+
     private static long stamp(Cursor cursor, int index) {
         long value = cursor.getLong(index);
         return value >= 0 && value <= 9_999_999_999_999L ? value : 0;
@@ -140,13 +144,15 @@ final class KindleUsb {
             + field(columns, "timestamp") + " FROM WORDS LIMIT 16000";
         try (Cursor rows = database.rawQuery(selection, null)) {
             while (rows.moveToNext()) {
-                String language = clean(rows.getString(3), 16).toLowerCase(Locale.ROOT);
-                if (!language.isEmpty() && !language.equals("en") && !language.startsWith("en-") && !language.startsWith("en_")) continue;
-                String word = clean(rows.getString(1), 120);
-                String stem = clean(rows.getString(2), 120);
+                String language = clean(rows.getString(3), 16).toLowerCase(Locale.ROOT).split("[-_]", 2)[0];
+                boolean spanish = "es".equals(language) || "spa".equals(language);
+                if (!spanish && !language.isEmpty() && !"en".equals(language) && !"eng".equals(language)) continue;
+                String word = withoutCopyNumber(clean(rows.getString(1), 120));
+                String stem = withoutCopyNumber(clean(rows.getString(2), 120));
                 if (stem.isEmpty()) stem = word;
                 String key = Normalizer.normalize(stem, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).replace('’', '\'');
                 if (key.isEmpty()) continue;
+                if (spanish) key = "es:" + key;
                 words.put(rows.getString(0), key);
                 long saved = stamp(rows, 4);
                 if (!cards.containsKey(key) || saved >= cards.get(key).getLong("saved")) {
@@ -174,7 +180,7 @@ final class KindleUsb {
         Map<String, String> titles = new HashMap<>();
         if (books.contains("id") && books.contains("title")) {
             try (Cursor rows = database.rawQuery("SELECT id, title FROM BOOK_INFO LIMIT 16000", null)) {
-                while (rows.moveToNext()) titles.put(rows.getString(0), clean(rows.getString(1), 180));
+                while (rows.moveToNext()) titles.put(rows.getString(0), withoutCopyNumber(clean(rows.getString(1), 180)));
             }
         }
         Set<String> seen = new HashSet<>();
@@ -184,11 +190,26 @@ final class KindleUsb {
         try (Cursor rows = database.rawQuery(selection, null)) {
             while (rows.moveToNext()) {
                 String key = words.get(rows.getString(0));
-                if (key == null || seen.contains(key)) continue;
+                if (key == null) continue;
                 String context = clean(rows.getString(1), 650);
                 String title = titles.getOrDefault(rows.getString(2), "");
                 if (context.isEmpty() && title.isEmpty()) continue;
                 JSONObject card = cards.get(key);
+                if (seen.contains(key)) {
+                    if (!title.isEmpty() && card.optString("book").isEmpty()) card.put("book", title);
+                    if (title.isEmpty() || title.equals(card.optString("book"))) continue;
+                    JSONArray origins = card.optJSONArray("books");
+                    if (origins == null) {
+                        origins = new JSONArray();
+                        if (!card.optString("book").isEmpty()) origins.put(card.optString("book"));
+                    }
+                    boolean known = false;
+                    for (int i = 0; i < origins.length(); i++) {
+                        if (title.equals(origins.optString(i))) { known = true; break; }
+                    }
+                    if (!known && origins.length() < 16) card.put("books", origins.put(title));
+                    continue;
+                }
                 card.put("context", context).put("book", title).put("saved", Math.max(card.getLong("saved"), stamp(rows, 3)));
                 seen.add(key);
             }

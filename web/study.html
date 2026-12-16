@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Moonpage</title>
+  <link rel="icon" href="/assets/icon.svg">
+  <link rel="stylesheet" href="/assets/kindle.css">
+  <script defer src="/assets/theme.js"></script>
+  <script defer src="/assets/study.js"></script>
+</head>
+<body>
+  <main>
+    <header class="top">
+      <div class="row split">
+        <h1 class="row"><img src="/assets/icon.svg" width="38" height="38" alt=""> Moonpage</h1>
+        <label>Тема<select data-theme-picker></select></label>
+      </div>
+    </header>
+    <p id="startup" role="status">Открываем Moonpage…</p>
+    <nav id="modules" aria-label="Разделы Moonpage" class="study-modules" hidden>
+      <a class="panel study-module" href="/learn/kindle">
+        <h2>Слова Kindle</h2>
+        <p>Карточки, словарь и тренировки по словам из книг</p>
+      </a>
+      <a class="panel study-module" href="/kindle">
+        <h2>Импорт с Kindle</h2>
+        <p>Предпросмотр слов, импорт по USB и передача на Android</p>
+      </a>
+      <a class="panel study-module" href="/learn/notebook">
+        <h2>Блокнот Kindle</h2>
+        <p>Выделения, заметки и закладки</p>
+      </a>
+      <a class="panel study-module" href="/learn/verbs">
+        <h2>Неправильные глаголы</h2>
+        <p>Три формы, предложения и работа над ошибками</p>
+      </a>
+    </nav>
+  </main>
+</body>
+</html>
