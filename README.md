@@ -12,13 +12,17 @@ Moonpage is an open-source Android and browser app for learning vocabulary from 
 - **Kindle Notebook** opens `My Clippings.txt`. Filter highlights, notes and bookmarks, add your own annotations and export selected entries as Markdown, JSON or CSV.
 - **Irregular Verbs** includes 280 English verbs with all three forms, Russian meanings, sentence exercises and short explanations. Review mistakes separately.
 
+## Install on iPhone
+
+Open [Moonpage](https://myym00n.github.io/moonpage/) in Safari, tap Share, choose Add to Home Screen and enable Open as Web App if offered. Launch the new icon while connected and wait for the offline-ready message. Try reopening it in airplane mode. Study data may be separate from Safari. External dictionaries and support links need internet access.
+
 ## Browser and offline HTML
 
 Open the browser version above or download `Moonpage.html` and open it in a modern browser. Choose `vocab.db` for words or `My Clippings.txt` for notes. If the browser supports folder selection, choose the mounted Kindle folder to find the files automatically. If the reader is unavailable in the file picker, use copies. Direct USB access and companion QR import are Android features.
 
 Study data is local to the browser profile and site or file. Android and browser progress are independent. In **Выученные**, swipe right to resume studying or left to delete with confirmation.
 
-Build the standalone HTML with `python irregular-verbs/build_html.py`. The output is `dist/Moonpage.html`.
+Build the standalone HTML with `python irregular-verbs/build_html.py`. The build creates `dist/Moonpage.html` and the deployable PWA in `dist/site/`.
 
 ## Import directly on Android
 
