@@ -47,11 +47,11 @@ Copy-Item -LiteralPath "$work/empty.apk" -Destination "$work/unsigned.apk" -Forc
 Invoke-Tool "$jdk/bin/jar.exe" @('--update', '--file', "$work/unsigned.apk", '-C', $work, 'classes.dex')
 Invoke-Tool "$tools/zipalign.exe" @('-f', '4', "$work/unsigned.apk", "$work/aligned.apk")
 if (!$env:MOONPAGE_SIGNING_KEY) {
-    Copy-Item -LiteralPath "$work/aligned.apk" -Destination (Join-Path $dist 'Moonpage-Android-2.7.0-unsigned.apk') -Force
+    Copy-Item -LiteralPath "$work/aligned.apk" -Destination (Join-Path $dist 'Moonpage-Android-2.7.1-unsigned.apk') -Force
     return
 }
 if (!$env:MOONPAGE_SIGNING_PASSWORD -or !$env:MOONPAGE_SIGNING_ALIAS) { throw 'Set the signing alias and password.' }
-$apk = Join-Path $dist 'Moonpage-Android-2.7.0.apk'
+$apk = Join-Path $dist 'Moonpage-Android-2.7.1.apk'
 Invoke-Tool "$tools/apksigner.bat" @('sign', '--ks', $env:MOONPAGE_SIGNING_KEY, '--ks-pass', 'env:MOONPAGE_SIGNING_PASSWORD',
     '--key-pass', 'env:MOONPAGE_SIGNING_PASSWORD', '--ks-key-alias', $env:MOONPAGE_SIGNING_ALIAS,
     '--v4-signing-enabled', 'false', '--out', $apk, "$work/aligned.apk")

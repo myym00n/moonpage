@@ -4,6 +4,8 @@
 
 For Android 7.0 and up. [Русский](README.ru.md)
 
+☕ [Support the author · Buy Me a Coffee](https://myym00n.github.io/moonpage/support/)
+
 Moonpage is an open-source Android and browser app for learning vocabulary from Kindle books and practicing English irregular verbs.
 
 - **Kindle Vocabulary** turns words from your books into flashcards. Review the import before saving, organize words with categories, add notes and practice with spaced repetition, typed answers and sentences from books. Includes offline English–Russian and Spanish–Russian dictionaries and supports custom dictionaries.

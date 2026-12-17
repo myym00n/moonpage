@@ -3,6 +3,9 @@ package local.verbtrainer.app;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.ActivityNotFoundException;
+import android.net.Uri;
+import android.widget.Toast;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -79,6 +82,13 @@ public class HubActivity extends Activity {
                     + "Блокнот Kindle\nОткройте My Clippings.txt, выберите заметки и выгрузите их в Markdown, JSON или CSV.\n\n"
                     + "Неправильные глаголы\nВыберите режим, отработайте формы и предложения. После ответа прочитайте объяснение. Сложные задания доступны в разделе ошибок.")
                 .setPositiveButton("Понятно", null).show());
+        addModule(sections, "☕ Поддержать автора", "Buy Me a Coffee · скоро", Color.rgb(238, 223, 202), () -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://myym00n.github.io/moonpage/support/")));
+            } catch (ActivityNotFoundException error) {
+                Toast.makeText(this, "Браузер недоступен.", Toast.LENGTH_SHORT).show();
+            }
+        });
         setContentView(scroll);
     }
 
