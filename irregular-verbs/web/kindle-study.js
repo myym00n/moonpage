@@ -29,12 +29,7 @@
 
   function stage(item) {
     if (item?.known) return "learned";
-    if (item?.schedule) {
-      return item.schedule.state === State.Review && item.schedule.scheduled_days >= 21 && (item.successes || 0) >= 3
-        ? "learned" : "learning";
-    }
-    if (!item?.due) return "new";
-    return item.level >= 4 ? "learned" : "learning";
+    return item?.schedule || item?.due ? "learning" : "new";
   }
 
   function due(item) {
@@ -60,13 +55,15 @@
   }
 
   function setKnown(item, known, now) {
-    if (known || (!item.schedule && !item.due)) return { ...item, known };
+    if (known) return { ...item, known: true, recovery: 0 };
     return { ...item, known: false, schedule: { ...ratingCard(item, now), due: now }, successes: 0 };
   }
 
   function pick(cards, progress, now, errorsOnly = false) {
     const today = localDay(now);
-    const started = [...progress.values()].filter(item => item.first && localDay(item.first) === today).length;
+    const spanish = cards[0]?.id.startsWith("es:");
+    const started = [...progress.values()].filter(item => item.id.startsWith("es:") === spanish
+      && item.first && localDay(item.first) === today).length;
     const reviews = [], unseen = [];
     for (const card of cards) {
       const item = progress.get(card.id);

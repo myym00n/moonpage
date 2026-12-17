@@ -27,9 +27,10 @@ test("FSRS previews ordered intervals and relearns words graded Again", () => {
 test("old review dates and notes survive, and manually learned cards can be enabled again", () => {
   let item = { id: "go", note: "идти", level: 4, due: now + day };
   assert.equal(study.due(item), now + day);
-  assert.equal(study.stage(item), "learned");
+  assert.equal(study.stage(item), "learning");
   const card = { id: item.id, saved: 1 };
   item = study.setKnown(item, true, now);
+  assert.equal(study.stage(item), "learned");
   assert.deepEqual(study.pick([card], new Map([[item.id, item]]), now + 30 * day), []);
   item = study.setKnown(item, false, now);
   assert.equal(study.stage(item), "learning");
@@ -46,4 +47,21 @@ test("due mistakes have priority and the standard queue limits new cards per loc
   assert.equal(queue[0].id, missed.id);
   assert.equal(queue.length, study.newLimit);
   assert.deepEqual(study.pick(collection, items, now + 20_000, true).map(card => card.id), [missed.id]);
+});
+
+test("the daily budget is per language and known words leave all review queues", () => {
+  const progress = new Map();
+  for (let i = 0; i < study.newLimit; i++) {
+    const id = String(i);
+    progress.set(id, study.grade({ id }, "again", now));
+  }
+  const card = { id: "es:sol", saved: 1 };
+  assert.deepEqual(study.pick([card], progress, now), [card]);
+  const missed = study.grade({ id: card.id }, "again", now);
+  const known = study.setKnown(missed, true, now);
+  progress.set(card.id, known);
+  assert.deepEqual(study.pick([card], progress, now + day, true), []);
+  assert.deepEqual(study.pick([card], progress, now + day), []);
+  progress.set(card.id, study.setKnown(known, false, now));
+  assert.deepEqual(study.pick([card], progress, now), [card]);
 });

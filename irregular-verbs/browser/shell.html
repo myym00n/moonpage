@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-moonpageOffline'; worker-src blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Moonpage</title>
+</head>
+<body>
+<script nonce="moonpageOffline">
+(() => {
+  const {pages, files, lexicon, worker} = /*DATA*/;
+  const name = location.hash.slice(1);
+  const page = Object.hasOwn(pages, name) ? pages[name] : pages.home;
+  window.moonpageBrowser = true;
+  window.databaseWorker = worker;
+  window.readLexicon = async file => new Response(lexicon[file], {status: Object.hasOwn(lexicon, file) ? 200 : 404});
+  window.addEventListener("hashchange", () => location.reload());
+  const style = document.createElement("style");
+  style.textContent = page.styles.map(file => files[file]).join("\n");
+  document.head.append(style);
+  document.body.innerHTML = page.html;
+  for (const file of page.scripts) {
+    const script = document.createElement("script");
+    script.nonce = "moonpageOffline";
+    script.textContent = files[file];
+    document.body.append(script);
+  }
+})();
+</script>
+</body>
+</html>

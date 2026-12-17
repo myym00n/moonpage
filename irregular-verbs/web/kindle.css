@@ -83,21 +83,26 @@ textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border
 .profile-control { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; margin-bottom: 12px; color: var(--muted); font-size: .85rem; }
 .profile-control select { min-height: 44px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--white); color: var(--ink); }
 .kindle-ratings small { color: inherit; font-size: .78rem; opacity: .8; }
-.kindle-ratings [data-grade="again"] { --grade-accent: #a73951; }
-.kindle-ratings [data-grade="hard"] { --grade-accent: #8c570e; }
-.kindle-ratings [data-grade="good"] { --grade-accent: #117451; }
-.kindle-ratings [data-grade="easy"] { --grade-accent: #3a61ad; }
-:root:is([data-theme="ink"],[data-theme="moon"]) .kindle-ratings [data-grade="again"] { --grade-accent: #f783a4; }
-:root:is([data-theme="ink"],[data-theme="moon"]) .kindle-ratings [data-grade="hard"] { --grade-accent: #ffca76; }
-:root:is([data-theme="ink"],[data-theme="moon"]) .kindle-ratings [data-grade="good"] { --grade-accent: #76ddaa; }
-:root:is([data-theme="ink"],[data-theme="moon"]) .kindle-ratings [data-grade="easy"] { --grade-accent: #9abbff; }
-:root .kindle-ratings .swipe-rail .button[data-grade] {
-  background: var(--white); color: var(--ink); border-color: var(--line); border-bottom: 4px solid var(--grade-accent);
-  font-weight: 800;
+[data-grade="again"], [data-filter="mistakes"] { --tint: #e7bec4; --shade: #693843; }
+[data-grade="hard"], [data-filter="learning"] { --tint: #ebd0a6; --shade: #604524; }
+[data-grade="good"], [data-filter="learned"] { --tint: #b7daca; --shade: #245444; }
+[data-grade="easy"], [data-filter="new"] { --tint: #c1d3eb; --shade: #354e75; }
+#ratings .button[data-grade], #deckStats button[data-filter] {
+  background: var(--tint); color: #201e24; border-color: var(--shade); font-weight: 750;
 }
-:root .kindle-ratings .swipe-rail .button[data-active] {
-  background: var(--ink); color: var(--page); border-color: var(--grade-accent); outline-color: var(--grade-accent);
+:root:is([data-theme="ink"],[data-theme="moon"]) :is(#ratings .button[data-grade], #deckStats button[data-filter]) {
+  background: var(--shade); color: #fff; border-color: var(--tint);
 }
+#ratings .button[data-grade] small { color: inherit; opacity: 1; }
+#ratings .button[data-active], #deckStats button[aria-pressed="true"] {
+  outline: 2px solid currentColor; outline-offset: -4px;
+}
+#ratings[data-ready] .button[data-active] { transform: scale(1.05); box-shadow: 0 0 0 2px var(--ink); }
+#nextReview { font-size: .85rem; }
+#knownDialog h2 { overflow-wrap: anywhere; }
+#flashcard:has(#markKnown:not([hidden])) { padding-bottom: clamp(0px, 5dvh, 48px); }
+html[data-short-study] #flashcard { padding-bottom: 0; }
+html[data-short-study] #flashcard .study-dock { overflow-y: auto; }
 #sessionDone { color: var(--pine-dark); }
 :root:is([data-theme="dark"],[data-theme="moon"]) :is(.kindle-tabs,.kindle-definition) { background:var(--wash); }
 :root:is([data-theme="dark"],[data-theme="moon"]) .kindle-tabs button { color:var(--ink); }
@@ -132,6 +137,7 @@ textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-end;
   padding: 0 10px; background: #8d293d; color: #fff; font-size: .79rem; font-weight: 750;
 }
+.bank-swipe-action.restore { justify-content: flex-start; background: #245444; }
 .bank-row-front {
   display: grid; grid-template-columns: minmax(0, 1fr) 46px; gap: 3px; position: relative;
   padding: 2px; background: var(--page); transform: translateX(var(--bank-swipe-x, 0));

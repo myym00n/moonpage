@@ -293,6 +293,19 @@ public class MainActivity extends Activity {
             openBrowser(url);
         }
 
+        @JavascriptInterface public void openEnglishSource(String source, String word) {
+            if (!kindle || word == null || word.isEmpty() || word.length() > 160) return;
+            if ("learner".equals(source)) {
+                openBrowser(new Uri.Builder().scheme("https").authority("dictionary.cambridge.org")
+                    .appendPath("dictionary").appendPath("learner-english").appendPath(word).build());
+            } else if ("longman".equals(source)) {
+                openBrowser(new Uri.Builder().scheme("https").authority("www.ldoceonline.com")
+                    .appendPath("dictionary").appendPath(word).build());
+            } else if ("study".equals(source)) {
+                openBrowser(Uri.parse("https://www.pearson.com/languages/educators/connected-english-learning-program/longman-english-dictionaries.html"));
+            }
+        }
+
         @JavascriptInterface public void openSpanishDictionary(String word) {
             if (!kindle || word == null || word.isEmpty() || word.length() > 160) return;
             Uri url = new Uri.Builder().scheme("https").authority("www.wikdict.com")

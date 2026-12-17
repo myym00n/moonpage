@@ -45,7 +45,8 @@
   }
 
   async function get(name) {
-    const response = await fetch(`lexicon/${spanish ? "es-" : ""}${name}.json`);
+    const file = `${spanish ? "es-" : ""}${name}.json`;
+    const response = await (window.readLexicon ? window.readLexicon(file) : fetch(`lexicon/${file}`));
     if (!response.ok) throw new Error(`Packaged lexicon ${name}: HTTP ${response.status}`);
     return response.json();
   }

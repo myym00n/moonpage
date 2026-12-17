@@ -105,7 +105,8 @@ function paint() {
       ${iconButton(paused ? "arrow" : "pause", paused ? "Продолжить" : "Пауза", "pause")}
       ${iconButton("close", "Завершить занятие", "end-session")}</div></div>`;
   } else {
-    const home = location.pathname.startsWith("/learn/") ? '<a href="/" class="button compact">← Moonpage</a>' : "";
+    const home = window.moonpageBrowser ? '<a href="#home" class="button compact">← Moonpage</a>'
+      : location.pathname.startsWith("/learn/") ? '<a href="/" class="button compact">← Moonpage</a>' : "";
     $("top").innerHTML = `<div class="topline">${home}<span class="brand"><span class="brand-mark">${icon("book")}</span> Irregular Verbs</span>
       ${iconButton("settings", "Настройки", "preferences")}</div>`;
     $("navigation").innerHTML = [

@@ -1,6 +1,6 @@
 (function (root) {
   "use strict";
-  const threshold = width => Math.max(40, Math.min(74, width * .27));
+  const threshold = width => Math.max(40, Math.min(74, width * .23));
   const activeStages = new WeakMap();
   let viewportFrame, viewportWidth, viewportHeight;
 
@@ -38,6 +38,7 @@
       const pointer = active?.pointer;
       active = null;
       delete stage.dataset.dragging;
+      delete stage.dataset.ready;
       delete stage.dataset.swipePointer;
       face.style.removeProperty("--drag-x");
       face.style.removeProperty("--drag-y");
@@ -54,8 +55,16 @@
         stage.dataset.dragging = "";
       }
       if (!active.drag) return;
-      const index = target(dx, dy, active.lower);
-      if (Math.abs(dx) >= 12) active.lower = index % 2 === 1;
+      // Follow a vertical reversal even if the drag started near an edge.
+      const index = target(dx, event.clientY - active.anchorY, active.lower);
+      active.lower = index % 2 === 1;
+      active.anchorY = active.lower ? Math.max(active.anchorY, event.clientY) : Math.min(active.anchorY, event.clientY);
+      const distance = Math.abs(dx);
+      const limit = threshold(active.width);
+      active.ready = distance >= limit || (active.ready && distance >= limit - 8 && active.side === Math.sign(dx));
+      active.side = Math.sign(dx);
+      active.index = index;
+      stage.toggleAttribute("data-ready", active.ready);
       const shift = Math.max(-120, Math.min(120, dx * .75));
       face.style.setProperty("--drag-x", shift + "px");
       face.style.setProperty("--drag-y", Math.max(-38, Math.min(38, dy * .4)) + "px");
@@ -67,7 +76,7 @@
           event.target.closest("button, a, input, select, textarea, summary, details, [contenteditable]")) return;
       const rect = face.getBoundingClientRect();
       active = { pointer: event.pointerId, x: event.clientX, y: event.clientY,
-        width: rect.width, lower: event.clientY >= rect.top + rect.height / 2, drag: false };
+        width: rect.width, anchorY: event.clientY, lower: event.clientY >= rect.top + rect.height / 2, drag: false };
       stage.dataset.swipePointer = "";
       face.setPointerCapture(event.pointerId);
     });
@@ -75,9 +84,7 @@
     face.addEventListener("pointerup", event => {
       if (active?.pointer !== event.pointerId) return;
       move(event);
-      const dx = event.clientX - active.x;
-      const option = active.drag && Math.abs(dx) >= threshold(active.width) ?
-        options[target(dx, event.clientY - active.y, active.lower)] : null;
+      const option = active.ready ? options[active.index] : null;
       reset();
       if (!option || option.disabled || stage.dataset.swipe !== "on") return;
       try {

@@ -83,7 +83,7 @@ function paintCardCategories(card) {
   button.setAttribute("aria-label", names.length ? `Категории: ${names.join(", ")}. Изменить` : "Без категории. Добавить категорию");
 }
 
-function bankRow(card) {
+function bankRow(card, learned = false) {
   const frame = document.createElement("div");
   const front = document.createElement("div");
   const hint = document.createElement("span");
@@ -107,16 +107,17 @@ function bankRow(card) {
   menu.setAttribute("aria-label", `Действия для «${card.stem}»`);
   menu.onclick = () => {
     menuWordId = card.id;
+    $("actionRestore").hidden = !learned;
     $("wordActionsTitle").textContent = card.stem;
     $("wordActions").showModal();
   };
   front.append(row, menu);
   frame.append(hint, front);
-  bindDeleteSwipe(row, front, frame, () => confirmCardRemoval(card));
+  bindBankSwipe(row, front, frame, hint, card, learned);
   return frame;
 }
 
-function bindDeleteSwipe(row, front, frame, commit) {
+function bindBankSwipe(row, front, frame, hint, card, learned) {
   let start, dragged = false;
   function reset() {
     start = null;
@@ -133,16 +134,20 @@ function bindDeleteSwipe(row, front, frame, commit) {
     if (start?.id !== event.pointerId) return;
     const dx = event.clientX - start.x, dy = Math.abs(event.clientY - start.y);
     if (!dragged && dy > 12 && dy > Math.abs(dx)) { reset(); return; }
-    if (!dragged && dx < -10 && -dx > dy) dragged = true;
+    if (!dragged && (dx < -10 || (learned && dx > 10)) && Math.abs(dx) > dy) dragged = true;
     if (!dragged) return;
     frame.dataset.swiping = "";
-    front.style.setProperty("--bank-swipe-x", `${Math.max(-108, Math.min(0, dx))}px`);
+    const restore = learned && dx > 0;
+    hint.textContent = restore ? "Вернуть" : "Удалить";
+    hint.classList.toggle("restore", restore);
+    front.style.setProperty("--bank-swipe-x", `${Math.max(-108, Math.min(learned ? 108 : 0, dx))}px`);
   });
   row.addEventListener("pointerup", event => {
     if (start?.id !== event.pointerId) return;
-    const remove = dragged && start.x - event.clientX >= 60;
+    const delta = dragged ? event.clientX - start.x : 0;
     reset();
-    if (remove) commit();
+    if (delta <= -60) confirmCardRemoval(card);
+    if (learned && delta >= 60) restoreLearned(card);
   });
   for (const name of ["pointercancel", "lostpointercapture"]) row.addEventListener(name, reset);
   row.addEventListener("click", event => {
@@ -227,10 +232,10 @@ function paintCategories() {
     return expanded ? [button, detail] : [button];
   }));
   if (!active) return;
-  const enabled = enabledCards().filter(card => categoryIdsOf(card).includes(active.id)).length;
+  const enabled = enabledCards().filter(card => !progress.get(card.id)?.known && categoryIdsOf(card).includes(active.id)).length;
   const total = totals.get(active.id) || 0;
   $("categoryTitle").textContent = active.name;
-  $("categoryStatus").textContent = enabled === total ? `Слов: ${total}` : `Для занятия доступно ${enabled} из ${total} · проверьте источники`;
+  $("categoryStatus").textContent = enabled === total ? `Слов: ${total}` : `Для занятия доступно ${enabled} из ${total} · учитываются источники и выученные слова`;
   $("practiceCategory").disabled = !enabled;
   $("renameCategory").hidden = $("categoryMembersFilter").hidden = !!active.book;
   $("manageCategoryWords").hidden = !!active.book;
@@ -480,7 +485,7 @@ function initCategories() {
     $("quizMode").onchange();
   };
   $("practiceCategory").onclick = () => {
-    const pool = enabledCards().filter(card => categoryIdsOf(card).includes(selectedCategory));
+    const pool = enabledCards().filter(card => !progress.get(card.id)?.known && categoryIdsOf(card).includes(selectedCategory));
     const now = Date.now();
     pool.sort((a, b) => study.due(progress.get(a.id)) - study.due(progress.get(b.id)));
     if (pool.length) review(pool, "categoryView");
@@ -564,6 +569,7 @@ function initCategories() {
   $("cardCategories").onclick = () => openAssignment(current);
   $("actionCategories").onclick = () => { $("wordActions").close(); openAssignment(cards.get(menuWordId)); };
   $("actionEdit").onclick = () => { $("wordActions").close(); openWordEditor(cards.get(menuWordId)); };
+  $("actionRestore").onclick = () => { $("wordActions").close(); restoreLearned(cards.get(menuWordId)); };
   $("actionRemove").onclick = () => { $("wordActions").close(); confirmCardRemoval(cards.get(menuWordId)); };
 
   $("assignForm").onsubmit = event => {

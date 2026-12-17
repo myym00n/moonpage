@@ -34,21 +34,31 @@
       <button id="manualTab">Свои слова</button>
       <button id="categoriesTab">Категории</button>
       <button id="sentencesTab">Предложения</button>
+      <button id="learnedTab">Выученные</button>
     </nav>
     <label id="profileControl" class="profile-control"><span>Язык карточек</span>
       <select id="languageProfile"><option value="en">Английский</option><option value="es">Испанский</option></select>
     </label>
+    <section id="learnedView" class="stack" hidden>
+      <h2>Выученные слова</h2>
+      <p class="muted">Смахните вправо, чтобы вернуть слово в обучение, или влево, чтобы удалить.</p>
+      <label class="field">Поиск<input type="search" id="learnedQuery" placeholder="Слово, перевод или книга"></label>
+      <p id="learnedTotal" role="status"></p>
+      <div class="word-list" id="learnedWords"></div>
+      <button class="button" id="learnedMore">Показать ещё</button>
+    </section>
     <section id="library" class="stack">
       <section id="overview" class="kindle-overview">
         <div class="kindle-overview-head">
           <div><h2>Повторение</h2><p id="todayStats"></p></div>
           <button class="button" id="review" disabled>Начать занятие</button>
         </div>
-        <progress id="learnedProgress" max="1" value="0" aria-label="Изученные слова"></progress>
+        <p id="nextReview" hidden></p>
+        <progress id="learnedProgress" max="1" value="0" aria-label="Выученные слова"></progress>
         <div id="deckStats" class="deck-stats">
           <button type="button" data-filter="new"><strong id="newCount">0</strong><span>Новые</span></button>
           <button type="button" data-filter="learning"><strong id="learningCount">0</strong><span>В работе</span></button>
-          <button type="button" data-filter="learned"><strong id="learnedCount">0</strong><span>Изученные</span></button>
+          <button type="button" data-filter="learned"><strong id="learnedCount">0</strong><span>Выученные</span></button>
           <button type="button" data-filter="mistakes"><strong id="mistakesCount">0</strong><span>Ошибки</span></button>
         </div>
       </section>
@@ -200,7 +210,7 @@
           <p id="cardSource" class="kindle-muted"></p>
           <details id="context" class="card-context" hidden><summary>Фраза из книги или пример</summary><blockquote id="quote" lang="en"></blockquote></details>
           <button type="button" class="sentence-prompt" id="composeSentence" hidden>
-            <span>Предложение или своё описание</span>
+            <span>Написать свое предложение или описание</span>
             <strong class="study-word" id="sentencePromptWord"></strong>
           </button>
           <section id="answer" class="stack" hidden>
@@ -213,13 +223,17 @@
               <div id="cardRelatedList" class="related-summary"></div>
             </details>
             <button class="button compact" id="onlineDictionary">Открыть в Cambridge Dictionary</button>
+            <div class="stack" id="englishLinks" hidden>
+              <button class="button compact" id="learnerLookup">Cambridge Learner’s Dictionary ↗</button>
+              <button class="button compact" id="longmanLookup">Longman Online · поиск слова ↗</button>
+              <button class="button compact" id="longmanStudy">Longman Active Study Dictionary · Pearson ↗</button>
+            </div>
             <button class="button primary" id="addWord" hidden>Добавить в карточки</button>
-            <details id="cardOptions" class="card-options" hidden><summary>Свой перевод и статус</summary>
+            <details id="cardOptions" class="card-options" hidden><summary>Свой перевод и удаление</summary>
               <form id="noteForm" class="stack">
                 <label class="field">Свой перевод или пояснение<textarea id="personalNote" rows="2" maxlength="800"></textarea></label>
                 <button type="submit" class="button compact">Сохранить перевод</button>
               </form>
-              <button type="button" class="button compact" id="markKnown">Отметить изученной</button>
               <button type="button" class="button compact remove-card" id="removeWord">Удалить карточку</button>
             </details>
           </section>
@@ -255,6 +269,7 @@
             <button class="button primary" type="submit">Проверить ответ</button>
           </div>
         </form>
+        <button type="button" class="button compact" id="markKnown" hidden>Я уже выучил это слово</button>
         </div>
       </section>
     </section>
@@ -264,9 +279,19 @@
       <button class="button compact" id="finishReview">К карточкам</button>
     </section>
   </main>
+  <dialog id="knownDialog" aria-labelledby="knownTitle">
+    <div class="stack panel">
+      <h2 id="knownTitle"></h2>
+      <p id="knownExplanation"></p>
+      <div class="kindle-tools">
+        <button class="button" data-close-dialog autofocus>Отмена</button>
+        <button class="button primary" id="confirmKnown">Подтвердить</button>
+      </div>
+    </div>
+  </dialog>
   <dialog id="sentenceComposer" aria-labelledby="sentenceComposerTitle">
     <form class="stack panel" id="sentenceForm">
-      <h2 id="sentenceComposerTitle">Письменная практика</h2>
+      <h2 id="sentenceComposerTitle">Написать свое предложение или описание</h2>
       <div class="capsule writing-switch" id="writingComposerModes" role="group" aria-label="Вид задания">
         <button type="button" data-writing-kind="sentence" aria-pressed="true">Предложение</button>
         <button type="button" data-writing-kind="description" aria-pressed="false">Моё описание</button>
@@ -314,6 +339,7 @@
       <h2 id="wordActionsTitle"></h2>
       <button type="button" class="button" id="actionCategories">Категории</button>
       <button type="button" class="button" id="actionEdit">Редактировать карточку</button>
+      <button type="button" class="button" id="actionRestore" hidden>Вернуть в обучение</button>
       <button type="button" class="button" id="actionRemove">Удалить карточку</button>
       <button type="button" class="button compact" data-close-dialog>Закрыть</button>
     </div>

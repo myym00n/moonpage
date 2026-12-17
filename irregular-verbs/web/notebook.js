@@ -191,11 +191,32 @@
     } catch (error) { notice(error.message || "Не удалось открыть файл."); }
   }
 
-  $("home").onclick = () => { if (bridge) bridge.closeKindle(); else location.href = "/"; };
+  $("home").onclick = () => { if (bridge) bridge.closeKindle(); else location.href = window.moonpageBrowser ? "#home" : "/"; };
   $("choose").onclick = () => { if (bridge) bridge.chooseKindleFile("notebook"); else $("file").click(); };
   $("file").onchange = () => { const file = $("file").files[0]; $("file").value = ""; loadFile(file); };
   $("usb").hidden = !desktop && !bridge;
+  if (root.moonpageBrowser && root.showDirectoryPicker) {
+    $("usb").hidden = false;
+    $("usb").textContent = "Найти My Clippings.txt в папке Kindle";
+  }
   $("usb").onclick = async () => {
+    if (root.moonpageBrowser) {
+      try {
+        const folder = await root.showDirectoryPicker({mode: "read"});
+        let handle;
+        try {
+          handle = await folder.getFileHandle("My Clippings.txt");
+        } catch (error) {
+          if (error.name !== "NotFoundError") throw error;
+          const documents = await folder.getDirectoryHandle("documents");
+          handle = await documents.getFileHandle("My Clippings.txt");
+        }
+        await loadFile(await handle.getFile());
+      } catch (error) {
+        if (error.name !== "AbortError") notice("Выберите My Clippings.txt вручную.");
+      }
+      return;
+    }
     notice("Ищем My Clippings.txt на Kindle…");
     try {
       if (bridge) { bridge.readKindleUsb("notebook"); return; }

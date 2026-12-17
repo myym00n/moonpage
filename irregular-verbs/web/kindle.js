@@ -24,7 +24,7 @@ const database = new Promise((resolve, reject) => {
   request.onsuccess = () => { request.result.onversionchange = () => request.result.close(); resolve(request.result); };
   request.onerror = () => reject(request.error);
 });
-const filters = { all: "Все карточки", new: "Новые", learning: "В работе", learned: "Изученные", mistakes: "С ошибками" };
+const filters = { all: "Все карточки", new: "Новые", learning: "В работе", learned: "Выученные слова", mistakes: "С ошибками" };
 const gradeButtons = [...document.querySelectorAll("[data-grade]")];
 const swipe = CardSwipe.bind($("ratings"));
 let allCards = [];
@@ -85,6 +85,7 @@ async function load() {
   paintSources();
   paintLibrary();
   paintManualWords();
+  if (view === "learnedView") paintLearned();
   if (view === "categoryView") paintCategories();
 }
 
@@ -95,11 +96,13 @@ function showNotice(message) {
 
 function show(viewName) {
   view = viewName;
-  for (const id of ["library", "dictionaryView", "manualView", "categoryView", "sentencesView", "card", "sessionDone"]) $(id).hidden = id !== viewName;
+  for (const id of ["library", "learnedView", "dictionaryView", "manualView", "categoryView", "sentencesView", "card", "sessionDone"]) $(id).hidden = id !== viewName;
   document.querySelector(".kindle-shell").classList.toggle("kindle-studying", viewName === "card");
   $("kindleNav").hidden = viewName === "card" || viewName === "sessionDone";
   $("profileControl").hidden = $("kindleNav").hidden;
   $("kindleHeader").hidden = viewName === "card";
+  $("learnedTab").setAttribute("aria-current", viewName === "learnedView" ? "page" : "false");
+  if (viewName === "learnedView") paintLearned();
   $("libraryTab").setAttribute("aria-current", viewName === "library" ? "page" : "false");
   $("dictionaryTab").setAttribute("aria-current", viewName === "dictionaryView" ? "page" : "false");
   $("manualTab").setAttribute("aria-current", viewName === "manualView" ? "page" : "false");
@@ -359,6 +362,31 @@ function wordRow(card, subtitle, kind) {
   return row;
 }
 
+let learnedLimit = 60;
+function paintLearned() {
+  const query = $("learnedQuery").value.toLowerCase().trim();
+  const learned = [...cards.values()].filter(card => progress.get(card.id)?.known);
+  const matches = learned.filter(card => bankSearchText(card).includes(query))
+    .sort((a, b) => (progress.get(b.id).updated || 0) - (progress.get(a.id).updated || 0));
+  $("learnedTotal").textContent = learned.length ? `Найдено: ${matches.length} из ${learned.length}`
+    : "Здесь появятся слова, которые вы отметите как выученные.";
+  $("learnedWords").replaceChildren(...matches.slice(0, learnedLimit).map(card => bankRow(card, true)));
+  $("learnedMore").hidden = matches.length <= learnedLimit;
+}
+
+async function restoreLearned(card) {
+  if (!card || submitting || !progress.get(card.id)?.known) return;
+  submitting = true;
+  try {
+    await updateStudy(card.id, item => study.setKnown(item, false, Date.now()));
+    paintLearned();
+    paintLibrary();
+    showNotice(`«${card.stem}» снова в обучении.`);
+  } catch {
+    showNotice("Не удалось вернуть слово в обучение.");
+  } finally { submitting = false; }
+}
+
 function paintLibrary() {
   const now = Date.now();
   const today = study.localDay(now);
@@ -377,6 +405,15 @@ function paintLibrary() {
   const due = study.pick(enabled, progress, now).length;
   $("todayStats").textContent = `Готово: ${due} · Сегодня: ${reviewed}`;
   $("review").disabled = !due;
+  const upcoming = enabled.map(card => progress.get(card.id))
+    .filter(item => !item?.known && study.due(item) > now).map(study.due);
+  $("nextReview").hidden = !!due || !upcoming.length;
+  if (!due && upcoming.length) {
+    const next = new Date(Math.min(...upcoming));
+    $("nextReview").textContent = "Повторение " + next.toLocaleString("ru-RU", {
+      day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"
+    });
+  }
   const sources = [...sourceOptions.keys()].filter(key => !disabledSources.has(key)).length;
   $("sourceCount").textContent = `${sources} из ${sourceOptions.size}`;
   $("emptyLibrary").hidden = !!cards.size;
@@ -391,7 +428,7 @@ function paintLibrary() {
   $("practiceErrors").hidden = filter !== "mistakes" || !visible.length;
   $("practiceNew").hidden = filter !== "new" || !visible.length;
   $("moreWords").hidden = visible.length <= limit;
-  $("kindleWords").replaceChildren(...visible.slice(0, limit).map(bankRow));
+  $("kindleWords").replaceChildren(...visible.slice(0, limit).map(card => bankRow(card)));
 }
 
 function localCard(word, language = profile) {
@@ -650,7 +687,8 @@ function cardButtons() {
   $("addWord").hidden = saved;
   $("cardOptions").hidden = !saved;
   $("personalNote").value = progress.get(current.id)?.note || "";
-  $("markKnown").textContent = progress.get(current.id)?.known ? "Вернуть в обучение" : "Отметить изученной";
+  $("markKnown").hidden = !saved;
+  $("markKnown").textContent = progress.get(current.id)?.known ? "Вернуть в обучение" : "Я уже выучил это слово";
 }
 
 function openCard(card, back) {
@@ -688,6 +726,8 @@ function openCard(card, back) {
   $("quote").textContent = context;
   $("context").hidden = !context || mode !== "flip";
   $("context").open = mode === "flip";
+  $("markKnown").hidden = true;
+  $("englishLinks").hidden = language !== "en";
   $("cardOptions").open = false;
   $("answer").hidden = true;
   delete $("flashcard").dataset.revealed;
@@ -773,11 +813,11 @@ async function updateStudy(id, transform) {
 
 function nextCard() {
   const session = studySession;
-  const due = [...session.waiting].find(([id]) => id !== current?.id && study.due(progress.get(id)) <= Date.now());
+  const due = [...session.waiting].sort(([a], [b]) => study.due(progress.get(a)) - study.due(progress.get(b))).find(([id]) => id !== current?.id && study.due(progress.get(id)) <= Date.now());
   const next = due ? due[1] : session.queue.shift();
   if (due) session.waiting.delete(due[0]);
   if (next) { openCard(cards.get(next.id) || next, sessionOrigin); return; }
-  resultCards = [...session.waiting.values()];
+  resultCards = [...session.waiting.values()].filter(card => study.mistake(progress.get(card.id)));
   $("sessionTotal").textContent = `Оценок: ${session.ratings} · Не вспомнили: ${session.errors}`;
   $("finishReview").textContent = sessionOrigin === "categoryView" ? "К категории" : "К карточкам";
   $("retryMistakes").hidden = !resultCards.length;
@@ -787,6 +827,7 @@ function nextCard() {
 }
 
 async function review(selection, origin = "library") {
+  selection = selection.filter(card => !progress.get(card.id)?.known);
   if (!selection.length) return;
   if (submitting) return;
   submitting = true;
@@ -834,8 +875,9 @@ async function rate(name) {
     studySession.covered.add(card.id);
     if (name === "again") {
       studySession.errors++;
-      studySession.waiting.set(card.id, card);
     }
+    const remaining = study.due(progress.get(card.id)) - Date.now();
+    if (remaining <= 10 * 60_000) studySession.waiting.set(card.id, card);
     nextCard();
   } catch {
     showNotice("Не удалось сохранить повторение.");
@@ -858,7 +900,7 @@ function back() {
 }
 
 window.verbBack = back;
-$("modules").onclick = () => { if (bridge) bridge.closeKindle(); else location.href = "/"; };
+$("modules").onclick = () => { if (bridge) bridge.closeKindle(); else location.href = window.moonpageBrowser ? "#home" : "/"; };
 $("desktopImport").hidden = !desktop;
 $("scanQr").hidden = $("importPanel").hidden = !bridge;
 $("desktopImport").onclick = async () => {
@@ -872,6 +914,13 @@ $("scanQr").onclick = () => bridge?.scanKindle();
 $("kindleUsb").hidden = $("kindleDatabase").hidden = !bridge;
 $("kindleUsb").onclick = () => { showNotice("Ищем словарь Kindle по USB…"); bridge.readKindleUsb("database"); };
 $("kindleDatabase").onclick = () => bridge.chooseKindleFile("database");
+$("learnedTab").onclick = () => show("learnedView");
+$("learnedQuery").oninput = () => { learnedLimit = 60; paintLearned(); };
+$("learnedMore").onclick = () => { learnedLimit += 60; paintLearned(); };
+$("learnedWords").onclick = event => {
+  const row = event.target.closest("[data-word]");
+  if (row) openCard(cards.get(row.dataset.word), "learnedView");
+};
 $("libraryTab").onclick = () => show("library");
 $("finishReview").onclick = () => show(sessionOrigin);
 $("dictionaryTab").onclick = $("browseWords").onclick = () => { show("dictionaryView"); renderDictionary(); };
@@ -909,6 +958,7 @@ $("kindleWords").onclick = event => {
 $("deckStats").onclick = event => {
   const button = event.target.closest("[data-filter]");
   if (!button) return;
+  if (button.dataset.filter === "learned") { show("learnedView"); return; }
   filter = button.dataset.filter === filter ? "all" : button.dataset.filter;
   limit = 60;
   paintLibrary();
@@ -950,6 +1000,20 @@ $("dictionaryFile").onchange = async () => {
   $("dictionaryFile").value = "";
   await importDictionary(file);
 };
+function openEnglishSource(source) {
+  if (!current || languageOf(current.id) !== "en") return;
+  const word = (currentEntry?.word || current.stem).trim().replace(/\s+/g, "-");
+  if (bridge) return bridge.openEnglishSource(source, word);
+  const links = {
+    learner: "https://dictionary.cambridge.org/dictionary/learner-english/" + encodeURIComponent(word),
+    longman: "https://www.ldoceonline.com/dictionary/" + encodeURIComponent(word),
+    study: "https://www.pearson.com/languages/educators/connected-english-learning-program/longman-english-dictionaries.html"
+  };
+  window.open(links[source], "_blank", "noopener,noreferrer");
+}
+$("learnerLookup").onclick = () => openEnglishSource("learner");
+$("longmanLookup").onclick = () => openEnglishSource("longman");
+$("longmanStudy").onclick = () => openEnglishSource("study");
 $("onlineDictionary").onclick = () => {
   if (!current) return;
   const spanish = languageOf(current.id) === "es";
@@ -1015,16 +1079,29 @@ $("noteForm").onsubmit = async event => {
     showNotice("Не удалось сохранить перевод.");
   }
 };
-$("markKnown").onclick = async () => {
+$("markKnown").onclick = () => {
+  if (!current || submitting) return;
+  const known = progress.get(current.id)?.known;
+  $("knownTitle").textContent = known ? `Вернуть «${current.stem}» в обучение?` : `Выучили «${current.stem}»?`;
+  $("knownExplanation").textContent = known
+    ? "Слово снова появится в очереди повторений."
+    : "Слово уйдёт из тренировок. Вернуть его можно из списка «Выученные слова».";
+  $("knownDialog").showModal();
+};
+$("confirmKnown").onclick = async () => {
+  $("knownDialog").close();
   if (!current || submitting) return;
   const card = current;
   submitting = true;
   try {
     await updateStudy(card.id, item => study.setKnown(item, !item.known, Date.now()));
     if (current !== card) return;
-    if (studySession) { studySession.covered.add(card.id); nextCard(); }
-    else cardButtons();
-    showNotice(progress.get(card.id).known ? "Карточка отмечена изученной." : "Карточка возвращена в обучение.");
+    if (studySession) {
+      studySession.waiting.delete(card.id);
+      studySession.covered.add(card.id);
+      nextCard();
+    } else cardButtons();
+    showNotice(progress.get(card.id).known ? "Слово перенесено в «Выученные слова»." : "Карточка возвращена в обучение.");
   } catch {
     showNotice("Не удалось изменить статус карточки.");
   } finally {
@@ -1046,7 +1123,10 @@ $("confirmRemoveWord").onclick = async () => {
   if (!id || submitting) return;
   submitting = true;
   try {
-    await transaction(["cards"], "readwrite", tx => tx.objectStore("cards").delete(id));
+    await transaction(["cards", "progress"], "readwrite", tx => {
+      tx.objectStore("cards").delete(id);
+      tx.objectStore("progress").delete(id);
+    });
     await load();
     if (studySession && current?.id === id) {
       studySession.queue = studySession.queue.filter(card => card.id !== id);
@@ -1063,7 +1143,7 @@ $("readCredits").onclick = async () => {
   if (!target.hidden) { target.hidden = true; return; }
   try {
     const files = await Promise.all(["SOURCES.txt", "LICENSE.txt", "WIKDICT-LICENSE.txt", "FSRS-LICENSE.txt", "ZXING-LICENSE.txt"].map(async file => {
-      const response = await fetch(`lexicon/${file}`);
+      const response = await (window.readLexicon ? window.readLexicon(file) : fetch(`lexicon/${file}`));
       if (!response.ok) throw new Error();
       return response.text();
     }));
@@ -1122,6 +1202,7 @@ $("languageProfile").onchange = async () => {
   filter = "all";
   limit = 60;
   $("findWord").value = $("dictionarySearch").value = "";
+  $("learnedQuery").value = "";
   resetCategoryView();
   $("dictionaryWords").replaceChildren();
   editManualWord();
